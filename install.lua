@@ -1,41 +1,51 @@
--- install.lua - Srunix installer
--- Downloads all system files from GitHub.
+-- install.lua - Srunix installer from GitHub
 -- Usage: wget run https://raw.githubusercontent.com/VVitek8/srunix/main/install.lua
 
 local BASE = "https://raw.githubusercontent.com/VVitek8/srunix/main/"
 
--- All files: source path on GitHub -> destination on the computer
 local FILES = {
-    -- Boot
-    {"boot/boot.lua", "/boot/boot.lua"},
-    {"startup.lua", "/startup.lua"},
-
-    -- Kernel
-    {"srunix/kernel/init.lua", "/srunix/kernel/init.lua"},
-    {"srunix/kernel/vfs.lua", "/srunix/kernel/vfs.lua"},
-    {"srunix/kernel/screen.lua", "/srunix/kernel/screen.lua"},
+    {"startup.lua",             "/startup.lua"},
+    {"boot/boot.lua",           "/boot/boot.lua"},
+    {"srunix/kernel/init.lua",  "/srunix/kernel/init.lua"},
+    {"srunix/kernel/vfs.lua",   "/srunix/kernel/vfs.lua"},
+    {"srunix/kernel/screen.lua","/srunix/kernel/screen.lua"},
     {"srunix/kernel/shell.lua", "/srunix/kernel/shell.lua"},
     {"srunix/kernel/users.lua", "/srunix/kernel/users.lua"},
     {"srunix/kernel/utils.lua", "/srunix/kernel/utils.lua"},
-
-    -- Userland commands
-    {"srunix/bin/srun.lua", "/srunix/bin/srun.lua"},
-    {"srunix/bin/cube.lua", "/srunix/bin/cube.lua"},
-    {"srunix/bin/textnum.lua", "/srunix/bin/textnum.lua"},
-    {"srunix/bin/morse.lua", "/srunix/bin/morse.lua"},
-    {"srunix/bin/about.lua", "/srunix/bin/about.lua"},
+    {"srunix/etc/auth.lua",     "/srunix/etc/auth.lua"},
+    {"srunix/etc/passwd",       "/srunix/etc/passwd"},
+    {"srunix/etc/shadow",       "/srunix/etc/shadow"},
+    {"srunix/etc/group",        "/srunix/etc/group"},
+    {"srunix/etc/perms",        "/srunix/etc/perms"},
+    {"srunix/etc/motd",         "/srunix/etc/motd"},
+    {"srunix/bin/about.lua",    "/srunix/bin/about.lua"},
+    {"srunix/bin/ap.lua",       "/srunix/bin/ap.lua"},
+    {"srunix/bin/copy.lua",     "/srunix/bin/copy.lua"},
+    {"srunix/bin/cube.lua",     "/srunix/bin/cube.lua"},
+    {"srunix/bin/df.lua",       "/srunix/bin/df.lua"},
+    {"srunix/bin/diag.lua",     "/srunix/bin/diag.lua"},
+    {"srunix/bin/find.lua",     "/srunix/bin/find.lua"},
+    {"srunix/bin/grep.lua",     "/srunix/bin/grep.lua"},
+    {"srunix/bin/log.lua",      "/srunix/bin/log.lua"},
+    {"srunix/bin/lua.lua",      "/srunix/bin/lua.lua"},
+    {"srunix/bin/morse.lua",    "/srunix/bin/morse.lua"},
     {"srunix/bin/neofetch.lua", "/srunix/bin/neofetch.lua"},
-    {"srunix/bin/pic.lua", "/srunix/bin/pic.lua"},
-
-    -- Config
-    {"srunix/etc/passwd", "/srunix/etc/passwd"},
-    {"srunix/etc/shadow", "/srunix/etc/shadow"},
-    {"srunix/etc/group", "/srunix/etc/group"},
-    {"srunix/etc/perms", "/srunix/etc/perms"},
-    {"srunix/etc/motd", "/srunix/etc/motd"},
+    {"srunix/bin/pic.lua",      "/srunix/bin/pic.lua"},
+    {"srunix/bin/randomimg.lua","/srunix/bin/randomimg.lua"},
+    {"srunix/bin/remove.lua",   "/srunix/bin/remove.lua"},
+    {"srunix/bin/rename.lua",   "/srunix/bin/rename.lua"},
+    {"srunix/bin/srun.lua",     "/srunix/bin/srun.lua"},
+    {"srunix/bin/su.lua",       "/srunix/bin/su.lua"},
+    {"srunix/bin/textnum.lua",  "/srunix/bin/textnum.lua"},
+    {"srunix/bin/tree.lua",     "/srunix/bin/tree.lua"},
+    {"srunix/bin/whoami.lua",   "/srunix/bin/whoami.lua"},
+    {"srunix/bin/x.lua",        "/srunix/bin/x.lua"},
+    {"srunix/bin/adduser.lua",  "/srunix/bin/adduser.lua"},
+    {"srunix/bin/make-root.lua","/srunix/bin/make-root.lua"},
+    {"srunix/bin/monitor.lua",  "/srunix/bin/monitor.lua"},
+    {"srunix/bin/usermod.lua",  "/srunix/bin/usermod.lua"},
 }
 
--- Directories to create
 local DIRS = {
     "/boot",
     "/srunix",
@@ -47,94 +57,105 @@ local DIRS = {
     "/srunix/home",
     "/srunix/home/root",
     "/srunix/home/guest",
-    "/programs",
 }
 
--- Default file contents for configs (in case GitHub files are missing)
-local DEFAULTS = {
+local FALLBACK = {
+    ["/startup.lua"] = 'shell.run("/boot/boot")\n',
     ["/srunix/etc/passwd"] = "root:0:0:/srunix/home/root\nguest:1000:1000:/srunix/home/guest\n",
     ["/srunix/etc/shadow"] = "root:\nguest:\n",
     ["/srunix/etc/group"] = "root:0:root\nusers:1000:guest\n",
     ["/srunix/etc/perms"] = "",
-    ["/srunix/etc/motd"] = "Welcome to Srunix!\nLinux-like OS for CC:Tweaked.\n",
-    ["/startup.lua"] = 'shell.run("/boot/boot")\n',
+    ["/srunix/etc/motd"] = "Welcome to Srunix!\n",
+    ["/srunix/bin/neofetch.lua"] = 'shell.run("about")\n',
 }
 
--- Simple HTTP fetch with fallback
 local function fetch(url)
-    if not http then return nil, "HTTP disabled" end
+    if not http then return nil end
     local ok, res = pcall(http.get, url)
-    if not ok or not res then return nil, "request failed" end
+    if not ok or not res then return nil end
     local data = res.readAll()
     res.close()
+    if not data or #data == 0 then return nil end
     return data
 end
 
-local function ensureDir(path)
-    if not fs.exists(path) then fs.makeDir(path) end
+local function ensureDir(p)
+    if not fs.exists(p) then fs.makeDir(p) end
 end
 
-local function writeFile(path, data)
-    local f = fs.open(path, "w")
+local function writeFile(p, c)
+    local parent = p:match("^(.*)/[^/]+$")
+    if parent and not fs.exists(parent) then fs.makeDir(parent) end
+    local f = fs.open(p, "w")
     if not f then return false end
-    f.write(data)
+    f.write(c)
     f.close()
     return true
 end
 
--- Banner
 term.clear()
 term.setCursorPos(1, 1)
 print("====================================")
 print("  Srunix Installer")
 print("====================================")
 print("")
-print("Downloading system files...")
+print("Source: " .. BASE)
 print("")
 
--- Create directories first
-for _, d in ipairs(DIRS) do
-    ensureDir(d)
-end
+for _, d in ipairs(DIRS) do ensureDir(d) end
 print("[OK] directories")
 
--- Download files
-local okCount, failCount = 0, 0
+local okN, failN = 0, 0
+local criticalMissing = {}
+local criticalPaths = {
+    ["/startup.lua"]=true, ["/boot/boot.lua"]=true,
+    ["/srunix/kernel/init.lua"]=true, ["/srunix/kernel/shell.lua"]=true,
+    ["/srunix/kernel/screen.lua"]=true, ["/srunix/kernel/vfs.lua"]=true,
+    ["/srunix/kernel/users.lua"]=true, ["/srunix/kernel/utils.lua"]=true,
+}
+
 for _, pair in ipairs(FILES) do
     local remote, localPath = pair[1], pair[2]
-    local url = BASE .. remote
-    write("  " .. remote .. " ... ")
-    local data, err = fetch(url)
+    write("  " .. remote .. " ")
+    local data = fetch(BASE .. remote)
     if data then
         writeFile(localPath, data)
-        print("ok")
-        okCount = okCount + 1
+        print("- " .. #data .. "b")
+        okN = okN + 1
     else
-        -- Fallback: use default content if available
-        local def = DEFAULTS[localPath]
-        if def then
-            writeFile(localPath, def)
-            print("default")
-            okCount = okCount + 1
+        if FALLBACK[localPath] then
+            writeFile(localPath, FALLBACK[localPath])
+            print("- fallback")
+            okN = okN + 1
         else
-            print("FAIL (" .. tostring(err) .. ")")
-            failCount = failCount + 1
+            print("- FAILED")
+            failN = failN + 1
+            if criticalPaths[localPath] then
+                criticalMissing[#criticalMissing+1] = remote
+            end
         end
     end
 end
 
 print("")
-print("Downloaded: " .. okCount .. " ok, " .. failCount .. " failed")
-print("")
+print("Downloaded: " .. okN .. " / " .. #FILES .. " (" .. failN .. " failed)")
 
--- Extra: seed log file
-if not fs.exists("/srunix/var/log") then fs.makeDir("/srunix/var/log") end
-local lf = fs.open("/srunix/var/log/srunix.log", "w")
-if lf then
-    lf.writeLine("=== Srunix installed ===")
-    lf.close()
+if #criticalMissing > 0 then
+    print("")
+    print("!!! CRITICAL FILES MISSING !!!")
+    for _, n in ipairs(criticalMissing) do print("  " .. n) end
+    print("Check that these files exist in the GitHub repo.")
+    print("Installation may be incomplete.")
+    print("")
+    print("Press any key to continue anyway, or reboot to abort.")
+    os.pullEvent("key")
 end
 
+ensureDir("/srunix/var/log")
+local lf = fs.open("/srunix/var/log/srunix.log", "w")
+if lf then lf.writeLine("=== Srunix installed ===") lf.close() end
+
+print("")
 print("====================================")
 print("Installation complete!")
 print("====================================")
