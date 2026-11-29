@@ -150,6 +150,7 @@ local function toBinary(n)
 end
 
 local function fromBinary(s)
+    if not s then return nil end
     local n = 0
     for i = 1, #s do
         if s:sub(i,i) == "1" then n = n + 2^(#s - i) end
@@ -205,10 +206,10 @@ local ops = {
     function(n) if n >= 0 then return n - sumDigits(n), "subtract sum of digits" end end,
     function(n) if n >= 0 then return n * countDigits(n), "multiply by digit count" end end,
     
-    -- Binary Operations
+    -- Binary Operations (FIXED)
     function(n) if n >= 0 and n <= 65535 then return fromBinary(toBinary(n):reverse()), "reverse binary" end end,
     function(n) if n >= 0 and n <= 65535 then return fromBinary(toBinary(n):gsub("0","1"):gsub("1","0")), "invert bits" end end,
-    function(n) if n >= 0 then local b = toBinary(n) local c = 0 for i=1,#b do if b:sub(i,i)=="1" then c=c+1 end end return c, "count 1s in binary" end end,
+    function(n) if n >= 0 and n <= 65535 then local b = toBinary(n) local c = 0 for i=1,#b do if b:sub(i,i)=="1" then c=c+1 end end return c, "count 1s in binary" end end,
 }
 
 -- ============================================================
