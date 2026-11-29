@@ -5,7 +5,7 @@ local Utils = Srunix.Utils
 local Users = Srunix.Users
 
 -- ============================================================
--- LOGGING
+-- LOGGER + ROTATION
 -- ============================================================
 local function srunixLog(category, message)
     local ok, f = pcall(fs.open, "/srunix/var/log/srunix.log", "a")
@@ -20,27 +20,66 @@ local function srunixLog(category, message)
 end
 _G.srunixLog = srunixLog
 
--- LOG-ROTATION-MARKER
 do
     local logDir = "/srunix/var/log"
     if not fs.exists(logDir) then pcall(fs.makeDir, logDir) end
-    local currentLog = logDir .. "/srunix.log"
-    if fs.exists(currentLog) then
-        local sz = fs.getSize(currentLog) or 0
+    local cur = logDir .. "/srunix.log"
+    if fs.exists(cur) then
+        local sz = fs.getSize(cur) or 0
         if sz > 0 then
-            local prevLog = logDir .. "/prev.log"
-            if fs.exists(prevLog) then pcall(fs.delete, prevLog) end
-            pcall(fs.move, currentLog, prevLog)
+            local prev = logDir .. "/prev.log"
+            if fs.exists(prev) then pcall(fs.delete, prev) end
+            pcall(fs.move, cur, prev)
         end
     end
-    local f = fs.open(currentLog, "w")
-    if f then
-        f.writeLine("=== Srunix shell started ===")
-        f.close()
-    end
+    local lf = fs.open(cur, "w")
+    if lf then lf.writeLine("=== Srunix shell started ===") lf.close() end
 end
 
+-- ============================================================
+-- BLACKLIST
+-- ============================================================
+local function parseBlacklist(content)
+    local list = {}
+    local seen = {}
+    for block in content:gmatch("blacklist%s*%((.-)%)") do
+        for item in block:gmatch("([^,\n]+)") do
+            local s = item:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+            if s ~= "" and not seen[s] then
+                seen[s] = true
+                list[#list + 1] = s
+            end
+        end
+    end
+    return list
+end
 
+local BLACKLIST = {}
+do
+    if fs.exists("/srunix/etc/blacklist") then
+        local f = fs.open("/srunix/etc/blacklist", "r")
+        if f then
+            local content = f.readAll()
+            f.close()
+            BLACKLIST = parseBlacklist(content or "")
+        end
+    end
+end
+_G.SrunixBlacklist = BLACKLIST
+
+local function isBlacklisted(line, cmd)
+    if #BLACKLIST == 0 then return false end
+    local normalized = (line or ""):lower():gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    for _, b in ipairs(BLACKLIST) do
+        if normalized == b then return true end
+    end
+    if cmd then
+        for _, b in ipairs(BLACKLIST) do
+            if cmd == b then return true end
+        end
+    end
+    return false
+end
 
 -- ============================================================
 -- PRINT FAMILY
@@ -150,6 +189,7 @@ local function pushHistory(cmd)
 end
 
 loadHistory()
+Srunix.loadHistory = loadHistory
 
 -- ============================================================
 -- INPUT
@@ -161,6 +201,7 @@ local function split(str)
 end
 
 local function promptColor()
+    if Srunix.uid == -1 then return colors.orange end
     if Srunix.uid == 0 then return colors.lightBlue end
     return colors.lime
 end
@@ -176,8 +217,6 @@ local function drawPromptLine()
     term.write(SB.pendingInput)
 end
 
--- Physical key codes -> characters (layout-independent).
--- The same physical key gives the same code no matter the keyboard layout.
 local KEY_LETTERS = {
     [keys.a]="a",[keys.b]="b",[keys.c]="c",[keys.d]="d",[keys.e]="e",
     [keys.f]="f",[keys.g]="g",[keys.h]="h",[keys.i]="i",[keys.j]="j",
@@ -213,20 +252,13 @@ local KEY_SYMBOLS_SHIFT = {
 
 local function keyToChar(code, shift)
     local l = KEY_LETTERS[code]
-    if l then
-        if shift then return l:upper() end
-        return l
-    end
+    if l then if shift then return l:upper() end return l end
     if shift then
-        local s = KEY_SYMBOLS_SHIFT[code]
-        if s then return s end
-        local d = KEY_DIGITS[code]
-        if d then return d end
+        local s = KEY_SYMBOLS_SHIFT[code] if s then return s end
+        local d = KEY_DIGITS[code] if d then return d end
     else
-        local d = KEY_DIGITS[code]
-        if d then return d end
-        local s = KEY_SYMBOLS[code]
-        if s then return s end
+        local d = KEY_DIGITS[code] if d then return d end
+        local s = KEY_SYMBOLS[code] if s then return s end
     end
     return nil
 end
@@ -297,9 +329,6 @@ local function sread(prompt)
             if p1 == keys.leftShift or p1 == keys.rightShift then
                 shiftDown = false
             end
-        elseif event == "char" then
-            -- Ignored: char events would double with key events,
-            -- and don't fire for Cyrillic anyway. We rely on "key" only.
         elseif event == "paste" then
             buf = buf .. p1
             SB.pendingInput = buf
@@ -349,6 +378,10 @@ end
 local function cmd_cd(args)
     if not args[2] then spr(Srunix.cwd) return end
     local target = args[2]
+    if target == "/" or target == "\\" or target == "C:" or target == "C:\\" then
+        Srunix.cwd = "C:\\"
+        return
+    end
     if target == ".." then
         local drive, parts = VFS.parse(Srunix.cwd)
         table.remove(parts)
@@ -359,18 +392,17 @@ local function cmd_cd(args)
         Srunix.cwd = newcwd
         return
     end
-    local test
-    if target:match("^%a:") then
-        test = target
-    else
-        test = Srunix.cwd .. (Srunix.cwd:sub(-1) == "\\" and "" or "\\") .. target
+    if target:match("^[\\/]") then
+        local drive = Srunix.cwd:sub(1,2)
+        target = drive .. target
     end
+    local test
+    if target:match("^%a:") then test = target
+    else test = Srunix.cwd .. (Srunix.cwd:sub(-1) == "\\" and "" or "\\") .. target end
     if VFS.isDir(test) then
         Srunix.cwd = test
         if Srunix.cwd:sub(-1) ~= "\\" then Srunix.cwd = Srunix.cwd .. "\\" end
-    else
-        sprErr("The system cannot find the path specified.")
-    end
+    else sprErr("The system cannot find the path specified.") end
 end
 
 local function formatMode(mode)
@@ -386,42 +418,32 @@ local function formatMode(mode)
     return bits(o) .. bits(g) .. bits(t)
 end
 
-local function lsLong(path)
-    local items = VFS.list(path)
-    table.sort(items)
-    for _, name in ipairs(items) do
-        local full = path
-        if full:sub(-1) ~= "\\" then full = full .. "\\" end
-        full = full .. name
-        local real = VFS.realpath(full)
-        local p = Users.getPerms(real)
-        local owner, group, mode
-        if p then
-            owner, group, mode = p.owner, p.group, p.mode
-        else
-            owner, group = "root", "root"
-            mode = fs.isDir(real) and tonumber("755", 8) or tonumber("644", 8)
-        end
-        local isdir = fs.isDir(real)
-        local line = string.format("%s%s %-8s %-8s %s%s",
-            isdir and "d" or "-", formatMode(mode), owner, group, name, isdir and "/" or "")
-        if isdir then sprc(colors.cyan, line)
-        else spr(line) end
-    end
-end
-
 -- ============================================================
 -- MAIN LOOP
 -- ============================================================
 SB.init()
 sprHead("Srunix " .. (Srunix.version or "?"))
-spr("Booted as: " .. Srunix.user .. " (uid=" .. Srunix.uid .. ")")
-spr("Type 'help' for a list of commands.")
+if Srunix.uid == -1 then
+    sprWarn("Not logged in. Type 'help' for available commands.")
+else
+    spr("Booted as: " .. Srunix.user .. " (uid=" .. Srunix.uid .. ")")
+    spr("Type 'help' for a list of commands.")
+end
 spr("")
 
+local __allowed_when_logged_out = {
+    login = true,
+    help = true,
+    exit = true,
+    quit = true,
+    clear = true,
+    cls = true,
+}
+
 while true do
-    local line = sread(Srunix.user .. "@srunix " .. Srunix.cwd .. ">")
-    SB.addLine(Srunix.user .. "@srunix " .. Srunix.cwd .. ">" .. (line or ""), col(promptColor()))
+    local promptUser = (Srunix.uid == -1) and "login" or Srunix.user
+    local line = sread(promptUser .. "@srunix " .. Srunix.cwd .. ">")
+    SB.addLine(promptUser .. "@srunix " .. Srunix.cwd .. ">" .. (line or ""), col(promptColor()))
 
     if line and line ~= "" then
         srunixLog("CMD", line)
@@ -429,27 +451,71 @@ while true do
         local args = split(line)
         local cmd = args[1]:lower()
 
+        -- BLACKLIST
+        if isBlacklisted(line, cmd) then
+            srunixLog("BLOCK", "blacklisted: " .. line)
+            sprErr(">>> Command is BLACKLISTED. Rebooting... <<<")
+            sprErr(">>> " .. line)
+            sleep(3)
+            os.reboot()
+            return
+        end
+
+        -- LOGIN GATE
+        local blocked = false
+        if Srunix.uid == -1 and not __allowed_when_logged_out[cmd] then
+            sprErr("Not logged in. Use 'login <user>' first.")
+            blocked = true
+        end
+
+        if not blocked then
+
         if cmd == "dir" or cmd == "ls" then
-            if args[2] == "-l" or args[2] == "/l" then
-                lsLong(args[3] or Srunix.cwd)
-            else
-                local items = VFS.list(args[2] or Srunix.cwd)
-                table.sort(items)
-                if cmd == "dir" then
-                    sprHead(" Directory of " .. (args[2] or Srunix.cwd))
-                    spr("")
+            local showAll, longFmt = false, false
+            local targetPath = Srunix.cwd
+            for i = 2, #args do
+                local a = args[i]:lower()
+                if a == "-a" or a == "/a" then showAll = true
+                elseif a == "-l" or a == "/l" then longFmt = true
+                elseif a == "-la" or a == "-al" or a == "/la" or a == "/al" then
+                    showAll = true longFmt = true
+                else targetPath = args[i] end
+            end
+            local items = VFS.list(targetPath)
+            table.sort(items)
+            if longFmt then
+                for _, name in ipairs(items) do
+                    if showAll or name:sub(1,1) ~= "." then
+                        local full = targetPath
+                        if full:sub(-1) ~= "\\" then full = full .. "\\" end
+                        full = full .. name
+                        local real = VFS.realpath(full)
+                        local p = Users.getPerms(real)
+                        local owner, group, mode
+                        if p then owner, group, mode = p.owner, p.group, p.mode
+                        else owner, group = "root", "root"
+                            mode = fs.isDir(real) and tonumber("755", 8) or tonumber("644", 8)
+                        end
+                        local isdir = fs.isDir(real)
+                        sprc(isdir and colors.cyan or colors.white,
+                            string.format("%s%s %-8s %-8s %s%s",
+                            isdir and "d" or "-", formatMode(mode),
+                            owner, group, name, isdir and "/" or ""))
+                    end
                 end
+            else
                 for _, n in ipairs(items) do
-                    local full = (args[2] or Srunix.cwd)
-                    if full:sub(-1) ~= "\\" then full = full .. "\\" end
-                    full = full .. n
-                    if VFS.isDir(full) then sprc(colors.cyan, "   " .. n)
-                    else spr("   " .. n) end
+                    if showAll or n:sub(1,1) ~= "." then
+                        local full = targetPath
+                        if full:sub(-1) ~= "\\" then full = full .. "\\" end
+                        full = full .. n
+                        if VFS.isDir(full) then sprc(colors.cyan, "   " .. n)
+                        else spr("   " .. n) end
+                    end
                 end
             end
 
-        elseif cmd == "cd" or cmd == "chdir" then
-            cmd_cd(args)
+        elseif cmd == "cd" or cmd == "chdir" then cmd_cd(args)
 
         elseif cmd == "type" or cmd == "cat" then
             if not args[2] then sprWarn("specify a file")
@@ -497,20 +563,11 @@ while true do
             if not c or c == "reset" or c == "off" or c == "default" then
                 SB.colorOverride = nil
                 sprOk("Color override cleared.")
-            elseif c == "status" or c == "show" then
-                if SB.colorOverride then
-                    sprc(colors.white, "Color override active.")
-                else
-                    spr("No color override.")
-                end
             elseif Utils.colorNames[c] then
                 SB.colorOverride = Utils.colorNames[c]
                 SB.addLine("All output now " .. c .. ".", SB.colorOverride)
                 SB.addLine("Type 'colorall reset' to restore.", SB.colorOverride)
-            else
-                sprErr("Unknown color: " .. tostring(c))
-                spr("Available: " .. table.concat(Utils.colorOrder, " "))
-            end
+            else sprErr("Unknown color: " .. tostring(c)) end
 
         elseif cmd == "clear" or cmd == "cls" then
             SB.lines = {}
@@ -524,21 +581,16 @@ while true do
                 local mark = (val ~= colors.black) and "*" or " "
                 sprc(val, string.format(" %s %-12s = %5d", mark, name, val))
             end
-            spr("")
-            spr("(* = used in random selection)")
 
         elseif cmd == "loglevel" then
             local lvl = args[2]
-            if not lvl then
-                spr("Current log level: " .. (Utils.logLevelNames[Utils.currentLogLevel] or "?"))
+            if not lvl then spr("Current log level: " .. (Utils.logLevelNames[Utils.currentLogLevel] or "?"))
             else
                 lvl = lvl:upper()
                 if Utils.logLevels[lvl] then
                     Utils.currentLogLevel = Utils.logLevels[lvl]
                     sprOk("Log level set to " .. lvl)
-                else
-                    sprErr("Invalid level. Use: error | warn | info | debug")
-                end
+                else sprErr("Invalid level.") end
             end
 
         elseif cmd == "history" then
@@ -564,25 +616,66 @@ while true do
             local name = args[2]
             if not name then name = sread("login: ") end
             if not name or name == "" then name = "root" end
-            local pass = sread("Password: ")
-            if Users.authenticate(name, pass) then
-                Users.setCurrent(name)
-                sprOk("Login successful as " .. name)
-                loadHistory()
+            local users = Users.loadUsers()
+            local u = users[name]
+            if not u then sprErr("No such user: " .. name)
             else
-                sprErr("Login incorrect")
+                local shadow = Users.loadShadow()
+                local stored = shadow[name]
+                local pass = ""
+                if stored ~= nil and stored ~= "" then
+                    pass = sread("Password: ")
+                end
+                local ok = false
+                if stored == nil or stored == "" then ok = true
+                elseif Users.hashPass(pass) == stored then ok = true end
+                if ok then
+                    Srunix.user = u.name
+                    Srunix.uid = u.uid
+                    Srunix.gid = u.gid
+                    Srunix.home = u.home
+                    local cwd = "C:\\" .. u.home:sub(2):gsub("/", "\\")
+                    if cwd:sub(-1) ~= "\\" then cwd = cwd .. "\\" end
+                    Srunix.cwd = cwd
+                    sprOk("Logged in as " .. u.name .. " (uid=" .. u.uid .. ")")
+                    loadHistory()
+                else sprErr("Login incorrect") end
             end
 
         elseif cmd == "logout" then
-            if Srunix.uid == 0 and Srunix.user == "root" then
-                sprWarn("Already root")
+            Srunix.user = "login"
+            Srunix.uid = -1
+            Srunix.gid = -1
+            Srunix.home = "/srunix/home"
+            Srunix.cwd = "C:\\"
+            sprOk("Logged out.")
+            loadHistory()
+
+        elseif cmd == "sudo" then
+            if Srunix.uid == -1 then sprErr("Login first.")
             else
-                Users.setCurrent("root")
-                sprOk("Logged out, now root")
-                loadHistory()
+                local target = args[2]
+                if not target then sprWarn("Usage: sudo <command> [args]")
+                else
+                    local auth = dofile("/srunix/etc/auth.lua")
+                    if auth.askRootPass() then
+                        local old = {user = Srunix.user, uid = Srunix.uid,
+                                     gid = Srunix.gid, home = Srunix.home, cwd = Srunix.cwd}
+                        Srunix.user = "root" Srunix.uid = 0 Srunix.gid = 0
+                        Srunix.home = "/srunix/home/root"
+                        Srunix.cwd = "C:\\srunix\\home\\root\\"
+                        local ran = tryExternal(target:lower(), {table.unpack(args, 3)})
+                        if not ran then sprErr("sudo: no such command: " .. target) end
+                        Srunix.user = old.user Srunix.uid = old.uid
+                        Srunix.gid = old.gid Srunix.home = old.home
+                        Srunix.cwd = old.cwd
+                    end
+                end
             end
 
-        elseif cmd == "whoami" then spr(Srunix.user)
+        elseif cmd == "whoami" then
+            if Srunix.uid == -1 then sprWarn("Not logged in.")
+            else spr(Srunix.user) end
 
         elseif cmd == "id" then
             spr("uid=" .. Srunix.uid .. "(" .. Srunix.user .. ") gid=" .. Srunix.gid)
@@ -603,9 +696,7 @@ while true do
                 local name = args[2]
                 local _, info = Users.listUsers()
                 local maxuid = 999
-                for _, u in pairs(info) do
-                    if u.uid > maxuid then maxuid = u.uid end
-                end
+                for _, u in pairs(info) do if u.uid > maxuid then maxuid = u.uid end end
                 local uid = maxuid + 1
                 local home = "/srunix/home/" .. name
                 local ok, err = Users.addUser(name, uid, 1000, home)
@@ -642,8 +733,7 @@ while true do
             if not args[2] or not args[3] then sprWarn("usage: chmod <mode> <file>")
             else
                 local real = VFS.realpath(args[3])
-                if not fs.exists(real) then
-                    sprErr("chmod: no such file: " .. args[3])
+                if not fs.exists(real) then sprErr("chmod: no such file: " .. args[3])
                 else
                     local p = Users.getPerms(real)
                     local owner = p and p.owner or Srunix.user
@@ -666,8 +756,7 @@ while true do
             elseif Srunix.uid ~= 0 then sprErr("chown: permission denied (root only)")
             else
                 local real = VFS.realpath(args[3])
-                if not fs.exists(real) then
-                    sprErr("chown: no such file: " .. args[3])
+                if not fs.exists(real) then sprErr("chown: no such file: " .. args[3])
                 else
                     local newowner, newgroup = args[2]:match("^([^:]+):?(.*)$")
                     if newgroup == "" then newgroup = nil end
@@ -684,24 +773,20 @@ while true do
             local logDir = "/srunix/var/log"
             local sub = args[2] or "tail"
             if sub == "clear" then
-                local f = fs.open(logDir .. "/srunix.log", "w")
-                if f then f.close() end
+                local f = fs.open(logDir .. "/srunix.log", "w") if f then f.close() end
                 sprOk("Log cleared.")
             elseif sub == "prev" then
                 local pp = logDir .. "/prev.log"
-                if not fs.exists(pp) then
-                    sprWarn("No prev log.")
+                if not fs.exists(pp) then sprWarn("No prev log.")
                 else
                     local f = fs.open(pp, "r")
-                    local data = f.readAll()
-                    f.close()
+                    local data = f.readAll() f.close()
                     spr(data)
                 end
             elseif sub == "cat" then
                 local f = fs.open(logDir .. "/srunix.log", "r")
                 if not f then sprWarn("No log.") return end
-                local data = f.readAll()
-                f.close()
+                local data = f.readAll() f.close()
                 spr(data)
             elseif sub == "dir" or sub == "ls" then
                 if fs.exists(logDir) then
@@ -709,8 +794,6 @@ while true do
                         local sz = fs.getSize(logDir .. "/" .. name) or 0
                         spr(string.format("  %-20s %6d bytes", name, sz))
                     end
-                else
-                    sprWarn("No log dir.")
                 end
             else
                 local f = fs.open(logDir .. "/srunix.log", "r")
@@ -721,8 +804,19 @@ while true do
                 local start = math.max(1, #lines - 19)
                 for i = start, #lines do spr(lines[i]) end
                 spr("")
-                spr("Total: "..#lines.." lines. 'log cat' for all, 'log prev' for previous boot.")
+                spr("Total: "..#lines.." lines.")
             end
+
+        elseif cmd == "blacklist" or cmd == "bl" then
+            if #BLACKLIST == 0 then spr("Blacklist is empty.")
+            else
+                sprHead("=== Blacklist (" .. #BLACKLIST .. ") ===")
+                for i, b in ipairs(BLACKLIST) do
+                    sprc(colors.red, string.format("  %2d. %s", i, b))
+                end
+            end
+            spr("")
+            spr("Edit: /srunix/etc/blacklist")
 
         elseif cmd == "ver" then
             sprHead("Srunix " .. (Srunix.version or "?"))
@@ -730,95 +824,60 @@ while true do
             spr("User: " .. Srunix.user)
 
         elseif cmd == "help" then
-            local sub = args[2] and args[2]:lower()
-            if sub == "make-root" then sub = "makeroot" end
-
-            local CMD_HELP = {
-                morse = {"morse <text>", "  Encode or decode Morse code.", "  Auto-detect: numbers/dots = decode, letters = encode."},
-                about = {"about", "  Show system info with ASCII art."},
-                neofetch = {"neofetch", "  Alias for about."},
-                colorall = {"colorall <color>", "  Override ALL output color.", "  colorall reset - restore normal colors."},
-                diag = {"diag", "  Save diagnostics to /srunix/diag.txt."},
-                log = {"log [tail|cat|clear]", "  Control log file at /srunix/var/log/srunix.log."},
-                scan = {"scan", "  Check startup.lua and key files for changes."},
-                pic = {"pic [list|last|random|<name>|<N>]", "  Show images.", "  Default: list. Use Q to exit list, Q to exit image."},
-                srun = {"srun [n]", "  Print SRUN n times."},
-                cube = {"cube [size] [color] [mode]", "  Rotating 3D cube."},
-                textnum = {"textnum <word>", "  Letters to number."},
-                print = {"print <msg> [color] [size]", "  Colored message."},
-                chmod = {"chmod <mode> <file>", "  Change permissions."},
-                chown = {"chown <user>[:<group>] <file>", "  Change owner (root)."},
-                history = {"history [-c]", "  Command history."},
-                colors = {"colors", "  Show color palette."},
-                loglevel = {"loglevel [level]", "  Set log level."},
-                monitor = {"monitor <cmd>", "  status/attach/detach/scale."},
-                applypatch = {"applypatch [file]", "  Apply patch + reboot."},
-                ap = {"ap [file]", "  Alias for applypatch."},
-                run = {"run <file>", "  Run program from /srunix/bin/."},
-                clear = {"clear", "  Clear screen."},
-                exit = {"exit", "  Shut down."},
-                help = {"help [command]", "  Show help."},
-            }
-
-            if sub and CMD_HELP[sub] then
-                sprHead("=== help: " .. sub .. " ===")
-                for i, line2 in ipairs(CMD_HELP[sub]) do
-                    if i == 1 then sprUsage(line2) else spr(line2) end
-                end
-            else
-                if sub then
-                    sprWarn("No detailed help for '" .. sub .. "'")
-                    spr("")
-                end
-                sprHead("=== Srunix help ===")
-
-                sprHead("File ops:")
-                sprCmd("dir", "[path]", "list files")
-                sprCmd("ls", "[-l] [path]", "list files (long with -l)")
-                sprCmd("cd", "[path]", "change directory")
-                sprCmd("cat", "<file>", "show file")
-                sprCmd("del", "<file>", "delete file")
-                sprCmd("copy", "<src> <dst>", "copy file")
-                sprCmd("move", "<src> <dst>", "move / rename")
-                sprCmd("mkdir", "<name>", "create folder")
-
-                sprHead("Programs:")
-                sprCmd("srun", "[n]", "print SRUN n times")
-                sprCmd("cube", "[size] [color] [mode]", "rotating 3D cube")
-                sprCmd("textnum", "<word>", "letters to number")
-                sprCmd("pic", "[list|last|random]", "image viewer")
-                sprCmd("print", "<msg> [color] [size]", "colored message")
-                sprCmd("morse", "<text>", "Morse encode/decode")
-
-                sprHead("Users:")
-                sprCmd("login", "[user]", "log in")
-                sprCmd("logout", "", "back to root")
-                sprCmd("whoami", "", "current user")
-                sprCmd("id", "", "show uid/gid")
-                sprCmd("users", "", "list users")
-                sprCmd("useradd", "<name>", "create user")
-                sprCmd("passwd", "[user]", "change password")
-
-                sprHead("Permissions:")
-                sprCmd("chmod", "<mode> <file>", "change mode")
-                sprCmd("chown", "<user>[:<grp>] <file>", "change owner")
-
-                sprHead("System:")
-                sprCmd("about", "", "system info + art")
-                sprCmd("neofetch", "", "alias for about")
-                sprCmd("colorall", "<color>", "override all colors")
-                                                                sprCmd("history", "[-c]", "command history")
-                sprCmd("colors", "", "color palette")
-                sprCmd("loglevel", "[lvl]", "error|warn|info|debug")
-                sprCmd("clear", "", "clear screen")
-                sprCmd("exit", "", "shutdown")
-
-                spr("")
-                spr("For details: help <command>")
-                spr("Example: help cube, help pic")
-                spr("")
-                sprWarn("Up/Down - history | Q in list/image - exit")
-            end
+            sprHead("=== Srunix help ===")
+            sprHead("File ops:")
+            sprCmd("dir / ls", "[-a] [-l] [path]", "list files")
+            sprCmd("cd", "[path]", "change dir")
+            sprCmd("cat", "<file>", "show file")
+            sprCmd("del", "<file>", "delete file")
+            sprCmd("copy", "<src> <dst>", "copy")
+            sprCmd("move", "<src> <dst>", "move / rename")
+            sprCmd("mkdir", "<name>", "create folder")
+            sprCmd("tree", "[path]", "interactive file browser")
+            sprCmd("find", "<pattern>", "find files")
+            sprCmd("grep", "<text> <file>", "search in file")
+            sprCmd("df", "", "disk free")
+            sprCmd("rename", "<old> <new>", "rename file")
+            sprCmd("remove", "<file>", "remove file")
+            sprHead("Programs:")
+            sprCmd("srun", "[n]", "print SRUN")
+            sprCmd("cube", "[size] [color] [mode]", "3D cube")
+            sprCmd("textnum", "<word>", "letters to number")
+            sprCmd("print", "<msg> [color] [size]", "colored message")
+            sprCmd("morse", "<text>", "Morse encode/decode")
+            sprCmd("about", "", "system info")
+            sprCmd("neofetch", "", "alias for about")
+            sprCmd("cc", "<program>", "run standard CC program")
+            sprHead("Users:")
+            sprCmd("login", "[user]", "log in")
+            sprCmd("logout", "", "back to login")
+            sprCmd("whoami", "", "current user")
+            sprCmd("id", "", "show uid/gid")
+            sprCmd("users", "", "list users")
+            sprCmd("useradd", "<name>", "create user (root)")
+            sprCmd("passwd", "[user]", "change password")
+            sprCmd("su", "[user]", "switch user")
+            sprCmd("sudo", "<cmd>", "run as root (asks password)")
+            sprHead("Permissions:")
+            sprCmd("chmod", "<mode> <file>", "change mode")
+            sprCmd("chown", "<user> <file>", "change owner (root)")
+            sprHead("System:")
+            sprCmd("colorall", "<color>", "override colors")
+            sprCmd("blacklist", "", "show blacklisted commands")
+            sprCmd("history", "[-c]", "command history")
+            sprCmd("colors", "", "color palette")
+            sprCmd("log", "[tail|cat|prev]", "view log")
+            sprCmd("diag", "", "diagnostics")
+            sprCmd("copy", "[all|N]", "copy last output")
+            sprCmd("clear", "", "clear screen")
+            sprCmd("exit", "", "shutdown")
+            spr("")
+            sprWarn("Dangerous commands (need root password):")
+            sprCmd("ap", "[file]", "apply patch")
+            sprCmd("x", "[file]", "run file")
+            sprCmd("lua", "", "Lua REPL")
+            spr("")
+            spr("Up/Down - history")
 
         elseif cmd == "exit" or cmd == "quit" then
             sprWarn("Shutting down Srunix...")
@@ -829,5 +888,7 @@ while true do
                 sprErr("'" .. cmd .. "' is not a command. Try 'help'.")
             end
         end
+
+        end -- if not blocked
     end
 end

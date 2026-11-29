@@ -1,0 +1,10 @@
+=== Srunix shell started ===
+[d1 t7] [login] [SCR] Srunix 0.4.0
+[d1 t7] [login] [SCR] Not logged in. Type 'help' for available commands.
+[d1 t7] [login] [SCR] login@srunix C:\>login root
+[d1 t7] [login] [CMD] login root
+[d1 t7] [root] [SCR] Logged in as root (uid=0)
+[d1 t7] [root] [SCR] root@srunix C:\srunix\home\root\>root
+[d1 t7] [root] [CMD] root
+[d1 t7] [root] [SCR] 'root' is not a command. Try 'help'.
+[d1 t7] [root] [ERR] 'root' is not a command. Try 'help'.

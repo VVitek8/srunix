@@ -16,33 +16,11 @@ local SB = {
 
 -- Log every line that appears on screen.
 -- Only writes if global srunixLog exists (shell defines it).
-local __logBuf = {}
-local __logTimer = nil
-local function logToFile(text)
-    if not _G.srunixLog then return end
-    text = tostring(text or "")
-    if text == "" then return end
-    -- Batch: append to buffer, flush every ~20 lines or on timer
-    __logBuf[#__logBuf+1] = text
-    if #__logBuf >= 20 then
-        local joined = table.concat(__logBuf, "\n")
-        __logBuf = {}
-        pcall(_G.srunixLog, "SCR", joined)
-    else
-        if not __logTimer then
-            __logTimer = os.startTimer(0.3)
-        end
-    end
-end
 
-local function flushLog()
-    if #__logBuf > 0 then
-        local joined = table.concat(__logBuf, "\n")
-        __logBuf = {}
-        pcall(_G.srunixLog, "SCR", joined)
-    end
-    __logTimer = nil
-end
+
+
+
+
 
 function SB.textWidth()
     local w = term.getSize()
@@ -52,6 +30,14 @@ function SB.viewHeight()
     local _, h = term.getSize()
     return h - 1
 end
+-- Live log: writes EVERY line immediately to log file.
+local function logToFile(text)
+    if not _G.srunixLog then return end
+    text = tostring(text or "")
+    if text == "" then return end
+    pcall(_G.srunixLog, "SCR", text)
+end
+
 function SB.init()
     SB.lines = {}
     SB.pendingInput = ""

@@ -2,11 +2,11 @@ _G.originalTerm = term
 _G.Srunix = {
     version = "0.4.0",
     hostname = "srunix",
-    user = "root",
-    uid = 0,
-    gid = 0,
+    user = "login",
+    uid = -1,
+    gid = -1,
     home = "/srunix/home/root",
-    cwd = "C:\\srunix\\home\\root\\",
+    cwd = "C:\\",
     env = {},
 }
 
@@ -31,3 +31,5 @@ Srunix.env = {
 }
 
 dofile("/srunix/kernel/shell.lua")
+
+-- LOGIN-STATE: start as not-logged-in
