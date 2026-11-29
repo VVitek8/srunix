@@ -16,7 +16,7 @@ if not startNum or not targetNum then
     return
 end
 
--- Limits to prevent the BFS from freezing the game
+-- Limits to prevent the BFS from freezing
 local MIN_VAL = -100000
 local MAX_VAL = 1000000
 local MAX_NODES = 50000
@@ -74,47 +74,6 @@ local function sortDigits(n, ascending)
     return fromDigits(t)
 end
 
-local function factorial(n)
-    if n < 0 or n > 10 then return nil end
-    local r = 1
-    for i = 2, n do r = r * i end
-    return r
-end
-
-local function fib(n)
-    if n < 0 or n > 20 then return nil end
-    local a, b = 0, 1
-    for i = 2, n do a, b = b, a + b end
-    return b
-end
-
-local function isPrime(n)
-    if n < 2 then return false end
-    for i = 2, math.floor(math.sqrt(n)) do
-        if n % i == 0 then return false end
-    end
-    return true
-end
-
-local function nextPrime(n)
-    if n < 0 then return nil end
-    local i = n + 1
-    while true do
-        if isPrime(i) then return i end
-        i = i + 1
-    end
-end
-
-local function prevPrime(n)
-    if n < 2 then return nil end
-    local i = n - 1
-    while i >= 2 do
-        if isPrime(i) then return i end
-        i = i - 1
-    end
-    return nil
-end
-
 local function countDivisors(n)
     if n <= 0 then return nil end
     local count = 0
@@ -139,77 +98,76 @@ local function sumDivisors(n)
     return sum
 end
 
-local function toBinary(n)
-    if n < 0 or n > 65535 then return nil end
-    local s = ""
-    repeat
-        s = tostring(n % 2) .. s
-        n = math.floor(n / 2)
-    until n == 0
-    return s
-end
-
-local function fromBinary(s)
-    if not s then return nil end
-    local n = 0
-    for i = 1, #s do
-        if s:sub(i,i) == "1" then n = n + 2^(#s - i) end
-    end
-    return n
-end
-
 -- ============================================================
--- OPERATIONS LIST (ALL METHODS)
+-- OPERATIONS LIST (ONLY DIGIT-BASED AND INTRINSIC PROPERTIES)
 -- ============================================================
 local ops = {
-    -- Basic Arithmetic
-    function(n) return n + 1, "add 1" end,
-    function(n) return n - 1, "subtract 1" end,
-    function(n) return n * 2, "multiply by 2" end,
-    function(n) if n % 2 == 0 then return n / 2, "divide by 2" end end,
-    function(n) return n + 2, "add 2" end,
-    function(n) return n - 2, "subtract 2" end,
-    function(n) return n * 3, "multiply by 3" end,
-    function(n) if n % 3 == 0 then return n / 3, "divide by 3" end end,
-    function(n) return n + 10, "add 10" end,
-    function(n) return n - 10, "subtract 10" end,
-    function(n) return n * 10, "multiply by 10" end,
-    function(n) if n % 10 == 0 then return n / 10, "divide by 10" end end,
+    -- 1. Using digits to change the number itself
+    function(n) if n >= 0 then return n + sumDigits(n), "add sum of digits" end end,
+    function(n) if n >= 0 then return n - sumDigits(n), "subtract sum of digits" end end,
+    function(n) if n >= 0 then return n * countDigits(n), "multiply by digit count" end end,
+    function(n) 
+        if n >= 0 then 
+            local c = countDigits(n)
+            if c > 0 and n % c == 0 then return n / c, "divide by digit count" end 
+        end 
+    end,
+    function(n) if n >= 0 then return n + productDigits(n), "add product of digits" end end,
+    function(n) if n >= 0 then return n - productDigits(n), "subtract product of digits" end end,
 
-    -- Powers and Roots
-    function(n) if math.abs(n) <= 1000 then return n * n, "square" end end,
-    function(n) if math.abs(n) <= 100 then return n * n * n, "cube" end end,
-    function(n) if n >= 0 then local r = math.floor(math.sqrt(n)+0.5) if r*r == n then return r, "square root" end end end,
-    
-    -- Digit Manipulation
+    -- 2. Pure digit extraction and transformation
     function(n) if n >= 0 then return sumDigits(n), "sum of digits" end end,
     function(n) if n >= 0 then return countDigits(n), "count digits" end end,
     function(n) if n >= 0 then return productDigits(n), "product of digits" end end,
     function(n) if n >= 0 then return reverseDigits(n), "reverse digits" end end,
     function(n) if n >= 0 then return sortDigits(n, true), "sort digits ascending" end end,
     function(n) if n >= 0 then return sortDigits(n, false), "sort digits descending" end end,
+
+    -- 3. Extracting specific digits
     function(n) if n >= 10 then return math.floor(n / 10), "drop last digit" end end,
-    function(n) if n >= 10 then return n % 10, "last digit" end end,
-    function(n) if n >= 0 then return n * 10, "append zero" end end,
+    function(n) if n >= 0 then return n % 10, "last digit" end end,
+    function(n) if n >= 10 then 
+        local s = tostring(n)
+        return tonumber(s:sub(1,1)), "first digit" 
+    end end,
     
-    -- Mathematical Functions
-    function(n) if n >= 0 then return factorial(n), "factorial" end end,
-    function(n) if n >= 0 then return fib(n), "Fibonacci number" end end,
-    function(n) if n > 0 then return nextPrime(n), "next prime" end end,
-    function(n) if n > 2 then return prevPrime(n), "previous prime" end end,
+    -- 4. Combining first and last digits
+    function(n) if n >= 10 then
+        local s = tostring(n)
+        local f = tonumber(s:sub(1,1))
+        local l = tonumber(s:sub(-1))
+        return f + l, "add first and last digit"
+    end end,
+    function(n) if n >= 10 then
+        local s = tostring(n)
+        local f = tonumber(s:sub(1,1))
+        local l = tonumber(s:sub(-1))
+        return math.abs(f - l), "difference of first and last digit"
+    end end,
+
+    -- 5. Max and Min digits
+    function(n) if n >= 0 then
+        local max = 0
+        for _, d in ipairs(digits(n)) do if d > max then max = d end end
+        return max, "max digit"
+    end end,
+    function(n) if n >= 0 then
+        local min = 9
+        for _, d in ipairs(digits(n)) do if d < min then min = d end end
+        return min, "min digit"
+    end end,
+    function(n) if n >= 0 then
+        local max, min = 0, 9
+        for _, d in ipairs(digits(n)) do 
+            if d > max then max = d end
+            if d < min then min = d end
+        end
+        return max - min, "max digit minus min digit"
+    end end,
+
+    -- 6. Mathematical properties
     function(n) if n > 0 then return countDivisors(n), "number of divisors" end end,
     function(n) if n > 0 then return sumDivisors(n), "sum of divisors" end end,
-    
-    -- Weird and Non-standard
-    function(n) if n > 0 then return (n % 2 == 0) and n / 2 or n * 3 + 1, "Collatz step" end end,
-    function(n) if n >= 0 then return n + sumDigits(n), "add sum of digits" end end,
-    function(n) if n >= 0 then return n - sumDigits(n), "subtract sum of digits" end end,
-    function(n) if n >= 0 then return n * countDigits(n), "multiply by digit count" end end,
-    
-    -- Binary Operations (FIXED)
-    function(n) if n >= 0 and n <= 65535 then return fromBinary(toBinary(n):reverse()), "reverse binary" end end,
-    function(n) if n >= 0 and n <= 65535 then return fromBinary(toBinary(n):gsub("0","1"):gsub("1","0")), "invert bits" end end,
-    function(n) if n >= 0 and n <= 65535 then local b = toBinary(n) local c = 0 for i=1,#b do if b:sub(i,i)=="1" then c=c+1 end end return c, "count 1s in binary" end end,
 }
 
 -- ============================================================
