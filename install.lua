@@ -89,10 +89,10 @@ local function writeFile(p, c)
     local parent = p:match("^(.*)/[^/]+$")
     if parent and not fs.exists(parent) then fs.makeDir(parent) end
     local f = fs.open(p, "w")
-    if not f then return false end
-    local ok = pcall(f.write, f, c)
+    if not f then return false, "Cannot open file" end
+    local ok, err = pcall(f.write, f, c)
     f.close()
-    return ok
+    return ok, err
 end
 
 term.clear()
@@ -100,6 +100,8 @@ term.setCursorPos(1, 1)
 print("====================================")
 print(" Srunix Installer")
 print("====================================")
+print("")
+print("Free space: " .. fs.getFreeSpace("/") .. " bytes")
 print("")
 
 for _, d in ipairs(DIRS) do ensureDir(d) end
@@ -119,11 +121,12 @@ for _, pair in ipairs(FILES) do
     write(" " .. remote .. " ")
     local data = fetch(BASE .. remote)
     if data then
-        if writeFile(localPath, data) then
+        local success, err = writeFile(localPath, data)
+        if success then
             print("- " .. #data .. "b")
             okN = okN + 1
         else
-            print("- WRITE ERROR (Read-only?)")
+            print("- FAILED: " .. tostring(err))
             failN = failN + 1
             if criticalPaths[localPath] then
                 criticalMissing[#criticalMissing+1] = remote
@@ -151,7 +154,7 @@ if #criticalMissing > 0 then
     print("")
     print("!!! CRITICAL FILES MISSING !!!")
     for _, n in ipairs(criticalMissing) do print(" " .. n) end
-    print("Check file permissions on your real PC.")
+    print("Check disk space or internet connection.")
     print("Press any key to continue anyway, or reboot to abort.")
     os.pullEvent("key")
 end
