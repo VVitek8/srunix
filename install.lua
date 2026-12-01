@@ -90,9 +90,9 @@ local function writeFile(p, c)
     if parent and not fs.exists(parent) then fs.makeDir(parent) end
     local f = fs.open(p, "w")
     if not f then return false end
-    f.write(c)
+    local ok = pcall(f.write, f, c) -- Защита от переполнения диска
     f.close()
-    return true
+    return ok
 end
 
 term.clear()
@@ -119,9 +119,16 @@ for _, pair in ipairs(FILES) do
     write(" " .. remote .. " ")
     local data = fetch(BASE .. remote)
     if data then
-        writeFile(localPath, data)
-        print("- " .. #data .. "b")
-        okN = okN + 1
+        if writeFile(localPath, data) then
+            print("- " .. #data .. "b")
+            okN = okN + 1
+        else
+            print("- DISK FULL!")
+            failN = failN + 1
+            if criticalPaths[localPath] then
+                criticalMissing[#criticalMissing+1] = remote
+            end
+        end
     else
         if FALLBACK[localPath] then
             writeFile(localPath, FALLBACK[localPath])
