@@ -231,24 +231,23 @@ local KEY_DIGITS = {
     [keys.eight]="8",[keys.nine]="9",
 }
 local KEY_SYMBOLS = {
-    [keys.space or -1]=" ",
-    [keys.minus or -1]="-", [keys.equals or -1]="=",
-    [keys.leftBracket or -1]="[", [keys.rightBracket or -1]="]",
-    [keys.backslash or -1]="\\", [keys.semicolon or -1]=";",
-    [keys.apostrophe or -1]="'", [keys.comma or -1]=",",
-    [keys.period or -1]=".", [keys.slash or -1]="/", [keys.grave or -1]="`",
+    [keys.space]=" ",
+    [keys.minus]="-",[keys.equals]="=",
+    [keys.leftBracket]="[",[keys.rightBracket]="]",
+    [keys.backslash]="\\",[keys.semicolon]=";",
+    [keys.apostrophe]="'",[keys.comma]=",",
+    [keys.period]=".",[keys.slash]="/",[keys.grave]="`",
 }
-
 local KEY_SYMBOLS_SHIFT = {
-    [keys.zero or -1]=")", [keys.one or -1]="!", [keys.two or -1]="@", [keys.three or -1]="#",
-    [keys.four or -1]="$", [keys.five or -1]="%", [keys.six or -1]="^", [keys.seven or -1]="&",
-    [keys.eight or -1]="*", [keys.nine or -1]="(",
-    [keys.minus or -1]="_", [keys.equals or -1]="+",
-    [keys.leftBracket or -1]="{", [keys.rightBracket or -1]="}",
-    [keys.backslash or -1]="|", [keys.semicolon or -1]=":",
-    [keys.apostrophe or -1]="\"", [keys.comma or -1]="<",
-    [keys.period or -1]=">", [keys.slash or -1]="?", [keys.grave or -1]="~",
-    [keys.space or -1]=" ",
+    [keys.zero]=")",[keys.one]="!",[keys.two]="@",[keys.three]="#",
+    [keys.four]="$",[keys.five]="%",[keys.six]="^",[keys.seven]="&",
+    [keys.eight]="*",[keys.nine]="(",
+    [keys.minus]="_",[keys.equals]="+",
+    [keys.leftBracket]="{",[keys.rightBracket]="}",
+    [keys.backslash]="|",[keys.semicolon]=":",
+    [keys.apostrophe]="\"",[keys.comma]="<",
+    [keys.period]=">",[keys.slash]="?",[keys.grave]="~",
+    [keys.space]=" ",
 }
 
 local function keyToChar(code, shift)
@@ -849,6 +848,17 @@ while true do
             sprCmd("about", "", "system info")
             sprCmd("neofetch", "", "alias for about")
             sprCmd("cc", "<program>", "run standard CC program")
+            
+            -- НОВЫЕ ПРОГРАММЫ
+            sprCmd("desktop", "", "Start GUI with mouse support")
+            sprCmd("browser", "<url>", "Text-based web browser")
+            sprCmd("weather", "[city]", "Get weather forecast")
+            sprCmd("yt", "<url>", "Get YouTube video info")
+            sprCmd("fetch", "<url>", "Download web page text")
+            sprCmd("play", "<url>", "Play DFPWM audio (CraftOS-PC)")
+            sprCmd("magic", "<start> <target>", "Find math path between numbers")
+            sprCmd("google", "<query>", "Search the web")
+
             sprHead("Users:")
             sprCmd("login", "[user]", "log in")
             sprCmd("logout", "", "back to login")
@@ -869,6 +879,7 @@ while true do
             sprCmd("colors", "", "color palette")
             sprCmd("log", "[tail|cat|prev]", "view log")
             sprCmd("diag", "", "diagnostics")
+            sprCmd("update", "", "update all system files")
             sprCmd("copy", "[all|N]", "copy last output")
             sprCmd("clear", "", "clear screen")
             sprCmd("exit", "", "shutdown")

@@ -46,12 +46,15 @@ local FILES = {
     {"srunix/bin/monitor.lua", "/srunix/bin/monitor.lua"},
     {"srunix/bin/usermod.lua", "/srunix/bin/usermod.lua"},
     
-    -- Новые команды
+    -- НОВЫЕ КОМАНДЫ
     {"srunix/bin/magic.lua", "/srunix/bin/magic.lua"},
     {"srunix/bin/weather.lua", "/srunix/bin/weather.lua"},
     {"srunix/bin/yt.lua", "/srunix/bin/yt.lua"},
     {"srunix/bin/fetch.lua", "/srunix/bin/fetch.lua"},
     {"srunix/bin/update.lua", "/srunix/bin/update.lua"},
+    {"srunix/bin/desktop.lua", "/srunix/bin/desktop.lua"},
+    {"srunix/bin/browser.lua", "/srunix/bin/browser.lua"},
+    {"srunix/bin/play.lua", "/srunix/bin/play.lua"}
 }
 
 local function fetch(url)
@@ -70,9 +73,7 @@ end
 
 local function writeFile(p, c)
     local parent = p:match("^(.*)/[^/]+$")
-    if parent and not fs.exists(parent) then
-        fs.makeDir(parent)
-    end
+    if parent and not fs.exists(parent) then fs.makeDir(parent) end
     local f = fs.open(p, "w")
     if not f then return false end
     f.write(c)

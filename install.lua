@@ -45,19 +45,20 @@ local FILES = {
     {"srunix/bin/monitor.lua", "/srunix/bin/monitor.lua"},
     {"srunix/bin/usermod.lua", "/srunix/bin/usermod.lua"},
     
-    -- ==========================================
-    -- НОВЫЕ КОМАНДЫ (добавлены вручную)
-    -- ==========================================
+    -- НОВЫЕ КОМАНДЫ
     {"srunix/bin/magic.lua", "/srunix/bin/magic.lua"},
     {"srunix/bin/weather.lua", "/srunix/bin/weather.lua"},
     {"srunix/bin/yt.lua", "/srunix/bin/yt.lua"},
     {"srunix/bin/fetch.lua", "/srunix/bin/fetch.lua"},
     {"srunix/bin/update.lua", "/srunix/bin/update.lua"},
+    {"srunix/bin/desktop.lua", "/srunix/bin/desktop.lua"},
+    {"srunix/bin/browser.lua", "/srunix/bin/browser.lua"},
+    {"srunix/bin/play.lua", "/srunix/bin/play.lua"}
 }
 
 local DIRS = {
     "/boot", "/srunix", "/srunix/kernel", "/srunix/bin", "/srunix/etc", "/srunix/var",
-    "/srunix/var/log", "/srunix/home", "/srunix/home/root", "/srunix/home/guest",
+    "/srunix/var/log", "/srunix/home", "/srunix/home/root", "/srunix/home/guest", "/srunix/tmp"
 }
 
 local FALLBACK = {
@@ -86,9 +87,7 @@ end
 
 local function writeFile(p, c)
     local parent = p:match("^(.*)/[^/]+$")
-    if parent and not fs.exists(parent) then
-        fs.makeDir(parent)
-    end
+    if parent and not fs.exists(parent) then fs.makeDir(parent) end
     local f = fs.open(p, "w")
     if not f then return false end
     f.write(c)
@@ -101,8 +100,6 @@ term.setCursorPos(1, 1)
 print("====================================")
 print(" Srunix Installer")
 print("====================================")
-print("")
-print("Source: " .. BASE)
 print("")
 
 for _, d in ipairs(DIRS) do ensureDir(d) end
@@ -147,9 +144,6 @@ if #criticalMissing > 0 then
     print("")
     print("!!! CRITICAL FILES MISSING !!!")
     for _, n in ipairs(criticalMissing) do print(" " .. n) end
-    print("Check that these files exist in the GitHub repo.")
-    print("Installation may be incomplete.")
-    print("")
     print("Press any key to continue anyway, or reboot to abort.")
     os.pullEvent("key")
 end
