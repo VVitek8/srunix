@@ -4,59 +4,60 @@
 local BASE = "https://raw.githubusercontent.com/VVitek8/srunix/main/"
 
 local FILES = {
-    {"startup.lua",             "/startup.lua"},
-    {"boot/boot.lua",           "/boot/boot.lua"},
-    {"srunix/kernel/init.lua",  "/srunix/kernel/init.lua"},
-    {"srunix/kernel/vfs.lua",   "/srunix/kernel/vfs.lua"},
+    {"startup.lua", "/startup.lua"},
+    {"boot/boot.lua", "/boot/boot.lua"},
+    {"srunix/kernel/init.lua", "/srunix/kernel/init.lua"},
+    {"srunix/kernel/vfs.lua", "/srunix/kernel/vfs.lua"},
     {"srunix/kernel/screen.lua","/srunix/kernel/screen.lua"},
     {"srunix/kernel/shell.lua", "/srunix/kernel/shell.lua"},
     {"srunix/kernel/users.lua", "/srunix/kernel/users.lua"},
     {"srunix/kernel/utils.lua", "/srunix/kernel/utils.lua"},
-    {"srunix/etc/auth.lua",     "/srunix/etc/auth.lua"},
-    {"srunix/etc/passwd",       "/srunix/etc/passwd"},
-    {"srunix/etc/shadow",       "/srunix/etc/shadow"},
-    {"srunix/etc/group",        "/srunix/etc/group"},
-    {"srunix/etc/perms",        "/srunix/etc/perms"},
-    {"srunix/etc/motd",         "/srunix/etc/motd"},
-    {"srunix/bin/about.lua",    "/srunix/bin/about.lua"},
-    {"srunix/bin/ap.lua",       "/srunix/bin/ap.lua"},
-    {"srunix/bin/copy.lua",     "/srunix/bin/copy.lua"},
-    {"srunix/bin/cube.lua",     "/srunix/bin/cube.lua"},
-    {"srunix/bin/df.lua",       "/srunix/bin/df.lua"},
-    {"srunix/bin/diag.lua",     "/srunix/bin/diag.lua"},
-    {"srunix/bin/find.lua",     "/srunix/bin/find.lua"},
-    {"srunix/bin/grep.lua",     "/srunix/bin/grep.lua"},
-    {"srunix/bin/log.lua",      "/srunix/bin/log.lua"},
-    {"srunix/bin/lua.lua",      "/srunix/bin/lua.lua"},
-    {"srunix/bin/morse.lua",    "/srunix/bin/morse.lua"},
+    {"srunix/etc/auth.lua", "/srunix/etc/auth.lua"},
+    {"srunix/etc/passwd", "/srunix/etc/passwd"},
+    {"srunix/etc/shadow", "/srunix/etc/shadow"},
+    {"srunix/etc/group", "/srunix/etc/group"},
+    {"srunix/etc/perms", "/srunix/etc/perms"},
+    {"srunix/etc/motd", "/srunix/etc/motd"},
+    {"srunix/bin/about.lua", "/srunix/bin/about.lua"},
+    {"srunix/bin/ap.lua", "/srunix/bin/ap.lua"},
+    {"srunix/bin/copy.lua", "/srunix/bin/copy.lua"},
+    {"srunix/bin/cube.lua", "/srunix/bin/cube.lua"},
+    {"srunix/bin/df.lua", "/srunix/bin/df.lua"},
+    {"srunix/bin/diag.lua", "/srunix/bin/diag.lua"},
+    {"srunix/bin/find.lua", "/srunix/bin/find.lua"},
+    {"srunix/bin/grep.lua", "/srunix/bin/grep.lua"},
+    {"srunix/bin/log.lua", "/srunix/bin/log.lua"},
+    {"srunix/bin/lua.lua", "/srunix/bin/lua.lua"},
+    {"srunix/bin/morse.lua", "/srunix/bin/morse.lua"},
     {"srunix/bin/neofetch.lua", "/srunix/bin/neofetch.lua"},
-    {"srunix/bin/pic.lua",      "/srunix/bin/pic.lua"},
+    {"srunix/bin/pic.lua", "/srunix/bin/pic.lua"},
     {"srunix/bin/randomimg.lua","/srunix/bin/randomimg.lua"},
-    {"srunix/bin/remove.lua",   "/srunix/bin/remove.lua"},
-    {"srunix/bin/rename.lua",   "/srunix/bin/rename.lua"},
-    {"srunix/bin/srun.lua",     "/srunix/bin/srun.lua"},
-    {"srunix/bin/su.lua",       "/srunix/bin/su.lua"},
-    {"srunix/bin/textnum.lua",  "/srunix/bin/textnum.lua"},
-    {"srunix/bin/tree.lua",     "/srunix/bin/tree.lua"},
-    {"srunix/bin/whoami.lua",   "/srunix/bin/whoami.lua"},
-    {"srunix/bin/x.lua",        "/srunix/bin/x.lua"},
-    {"srunix/bin/adduser.lua",  "/srunix/bin/adduser.lua"},
+    {"srunix/bin/remove.lua", "/srunix/bin/remove.lua"},
+    {"srunix/bin/rename.lua", "/srunix/bin/rename.lua"},
+    {"srunix/bin/srun.lua", "/srunix/bin/srun.lua"},
+    {"srunix/bin/su.lua", "/srunix/bin/su.lua"},
+    {"srunix/bin/textnum.lua", "/srunix/bin/textnum.lua"},
+    {"srunix/bin/tree.lua", "/srunix/bin/tree.lua"},
+    {"srunix/bin/whoami.lua", "/srunix/bin/whoami.lua"},
+    {"srunix/bin/x.lua", "/srunix/bin/x.lua"},
+    {"srunix/bin/adduser.lua", "/srunix/bin/adduser.lua"},
     {"srunix/bin/make-root.lua","/srunix/bin/make-root.lua"},
-    {"srunix/bin/monitor.lua",  "/srunix/bin/monitor.lua"},
-    {"srunix/bin/usermod.lua",  "/srunix/bin/usermod.lua"},
+    {"srunix/bin/monitor.lua", "/srunix/bin/monitor.lua"},
+    {"srunix/bin/usermod.lua", "/srunix/bin/usermod.lua"},
+    
+    -- ==========================================
+    -- НОВЫЕ КОМАНДЫ (добавлены вручную)
+    -- ==========================================
+    {"srunix/bin/magic.lua", "/srunix/bin/magic.lua"},
+    {"srunix/bin/weather.lua", "/srunix/bin/weather.lua"},
+    {"srunix/bin/yt.lua", "/srunix/bin/yt.lua"},
+    {"srunix/bin/fetch.lua", "/srunix/bin/fetch.lua"},
+    {"srunix/bin/update.lua", "/srunix/bin/update.lua"},
 }
 
 local DIRS = {
-    "/boot",
-    "/srunix",
-    "/srunix/kernel",
-    "/srunix/bin",
-    "/srunix/etc",
-    "/srunix/var",
-    "/srunix/var/log",
-    "/srunix/home",
-    "/srunix/home/root",
-    "/srunix/home/guest",
+    "/boot", "/srunix", "/srunix/kernel", "/srunix/bin", "/srunix/etc", "/srunix/var",
+    "/srunix/var/log", "/srunix/home", "/srunix/home/root", "/srunix/home/guest",
 }
 
 local FALLBACK = {
@@ -85,7 +86,9 @@ end
 
 local function writeFile(p, c)
     local parent = p:match("^(.*)/[^/]+$")
-    if parent and not fs.exists(parent) then fs.makeDir(parent) end
+    if parent and not fs.exists(parent) then
+        fs.makeDir(parent)
+    end
     local f = fs.open(p, "w")
     if not f then return false end
     f.write(c)
@@ -96,7 +99,7 @@ end
 term.clear()
 term.setCursorPos(1, 1)
 print("====================================")
-print("  Srunix Installer")
+print(" Srunix Installer")
 print("====================================")
 print("")
 print("Source: " .. BASE)
@@ -116,7 +119,7 @@ local criticalPaths = {
 
 for _, pair in ipairs(FILES) do
     local remote, localPath = pair[1], pair[2]
-    write("  " .. remote .. " ")
+    write(" " .. remote .. " ")
     local data = fetch(BASE .. remote)
     if data then
         writeFile(localPath, data)
@@ -143,7 +146,7 @@ print("Downloaded: " .. okN .. " / " .. #FILES .. " (" .. failN .. " failed)")
 if #criticalMissing > 0 then
     print("")
     print("!!! CRITICAL FILES MISSING !!!")
-    for _, n in ipairs(criticalMissing) do print("  " .. n) end
+    for _, n in ipairs(criticalMissing) do print(" " .. n) end
     print("Check that these files exist in the GitHub repo.")
     print("Installation may be incomplete.")
     print("")
