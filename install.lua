@@ -90,7 +90,10 @@ local function writeFile(p, c)
     if parent and not fs.exists(parent) then fs.makeDir(parent) end
     local f = fs.open(p, "w")
     if not f then return false, "Cannot open file" end
-    local ok, err = pcall(f.write, f, c)
+    
+    -- ИСПРАВЛЕНИЕ: правильный вызов pcall для метода write
+    local ok, err = pcall(function() f.write(c) end)
+    
     f.close()
     return ok, err
 end
@@ -154,7 +157,7 @@ if #criticalMissing > 0 then
     print("")
     print("!!! CRITICAL FILES MISSING !!!")
     for _, n in ipairs(criticalMissing) do print(" " .. n) end
-    print("Check disk space or internet connection.")
+    print("Check internet connection or GitHub links.")
     print("Press any key to continue anyway, or reboot to abort.")
     os.pullEvent("key")
 end
