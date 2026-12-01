@@ -90,7 +90,7 @@ local function writeFile(p, c)
     if parent and not fs.exists(parent) then fs.makeDir(parent) end
     local f = fs.open(p, "w")
     if not f then return false end
-    local ok = pcall(f.write, f, c) -- Защита от переполнения диска
+    local ok = pcall(f.write, f, c)
     f.close()
     return ok
 end
@@ -123,7 +123,7 @@ for _, pair in ipairs(FILES) do
             print("- " .. #data .. "b")
             okN = okN + 1
         else
-            print("- DISK FULL!")
+            print("- WRITE ERROR (Read-only?)")
             failN = failN + 1
             if criticalPaths[localPath] then
                 criticalMissing[#criticalMissing+1] = remote
@@ -135,7 +135,7 @@ for _, pair in ipairs(FILES) do
             print("- fallback")
             okN = okN + 1
         else
-            print("- FAILED")
+            print("- FAILED TO DOWNLOAD")
             failN = failN + 1
             if criticalPaths[localPath] then
                 criticalMissing[#criticalMissing+1] = remote
@@ -151,6 +151,7 @@ if #criticalMissing > 0 then
     print("")
     print("!!! CRITICAL FILES MISSING !!!")
     for _, n in ipairs(criticalMissing) do print(" " .. n) end
+    print("Check file permissions on your real PC.")
     print("Press any key to continue anyway, or reboot to abort.")
     os.pullEvent("key")
 end
