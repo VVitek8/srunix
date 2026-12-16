@@ -1,0 +1,6 @@
+# runtime data - never commit
+srunix/home/
+srunix/var/
+srunix/tmp/
+srunix/clipboard.txt
+srunix/diag.txt

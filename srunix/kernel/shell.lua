@@ -7,14 +7,24 @@ local Users = Srunix.Users
 -- ============================================================
 -- LOGGER + ROTATION
 -- ============================================================
+local LOG_FILE = "/srunix/var/log/srunix.log"
+local LOG_MAX = 65536 -- rotate to prev.log when the log gets bigger than this
+
 local function srunixLog(category, message)
-    local ok, f = pcall(fs.open, "/srunix/var/log/srunix.log", "a")
+    if fs.exists(LOG_FILE) and (fs.getSize(LOG_FILE) or 0) > LOG_MAX then
+        pcall(function()
+            local prev = "/srunix/var/log/prev.log"
+            if fs.exists(prev) then fs.delete(prev) end
+            fs.move(LOG_FILE, prev)
+        end)
+    end
+    local ok, f = pcall(fs.open, LOG_FILE, "a")
     if not ok or not f then return end
     local t = (os.time and os.time()) or 0
     local d = (os.day and os.day()) or 0
     local u = (Srunix and Srunix.user) or "?"
     pcall(function()
-        f.writeLine(string.format("[d%d t%d] [%s] [%s] %s", d, t, u, category, message or ""))
+        f.writeLine(string.format("[d%d t%.2f] [%s] [%s] %s", d, t, u, category, message or ""))
     end)
     f.close()
 end
@@ -121,7 +131,7 @@ local function sprCmd(cmd, argstr, desc)
     local len = 2 + #cmd
     if argstr ~= "" then len = len + 1 + #argstr end
     if desc ~= "" then
-        local pad = 32 - len
+        local pad = 24 - len
         if pad < 2 then pad = 2 end
         table.insert(segs, {text = string.rep(" ", pad) .. "- " .. desc, color = col(colors.white)})
     end
@@ -144,7 +154,7 @@ end
 local HIST_LIMIT = 200
 
 local function historyPath()
-    if not Srunix.home then return nil end
+    if not Srunix.home or Srunix.uid == nil or Srunix.uid < 0 then return nil end
     return Srunix.home .. "/.srunix_history"
 end
 
@@ -176,6 +186,9 @@ local function saveHistory()
     end
     f.write(table.concat(out, "\n"))
     f.close()
+    if not Users.getPerms(p) and Srunix.user then
+        Users.setPerms(p, Srunix.user, Users.groupName(Srunix.gid or 1000), tonumber("600", 8))
+    end
 end
 
 local function pushHistory(cmd)
@@ -194,11 +207,33 @@ Srunix.loadHistory = loadHistory
 -- ============================================================
 -- INPUT
 -- ============================================================
+-- splits a command line into arguments; "double" or 'single' quotes keep spaces
 local function split(str)
-    local t = {}
-    for w in str:gmatch("%S+") do table.insert(t, w) end
+    local t, i, n = {}, 1, #str
+    while i <= n do
+        local c = str:sub(i, i)
+        if c:match("%s") then
+            i = i + 1
+        elseif c == '"' or c == "'" then
+            local j = str:find(c, i + 1, true) or (n + 1)
+            t[#t + 1] = str:sub(i + 1, j - 1)
+            i = j + 1
+        else
+            local j = str:find("%s", i) or (n + 1)
+            t[#t + 1] = str:sub(i, j - 1)
+            i = j
+        end
+    end
     return t
 end
+
+local BUILTINS = {
+    "dir","ls","cd","chdir","type","cat","del","rm","copy","cp","move","mv","md","mkdir",
+    "pwd","echo","colorall","color","clear","cls","colors","loglevel","history","run",
+    "login","logout","sudo","whoami","id","users","useradd","userdel","passwd","chmod",
+    "chown","blacklist","bl","ver","help","exit","quit","reboot","shutdown",
+}
+local ALIASES = { neofetch = "about", randomimg = "pic", poweroff = "shutdown", ["?"] = "help" }
 
 local function promptColor()
     if Srunix.uid == -1 then return colors.orange end
@@ -263,83 +298,216 @@ local function keyToChar(code, shift)
     return nil
 end
 
-local function sread(prompt)
-    local buf = ""
+-- Tab completion: returns the start index of the token being completed and
+-- the list of candidate replacements for it.
+local function completeToken(head)
+    local tokStart = head:find("[^%s]*$")
+    local token = head:sub(tokStart)
+    local before = head:sub(1, tokStart - 1)
+    local isFirst = not before:find("%S")
+    local cands = {}
+    if isFirst and not token:find("[\\/:]") then
+        local lower, seen = token:lower(), {}
+        local function add(n)
+            if not seen[n] and n:sub(1, #lower) == lower then
+                seen[n] = true
+                cands[#cands + 1] = n
+            end
+        end
+        for _, n in ipairs(BUILTINS) do add(n) end
+        for n in pairs(ALIASES) do add(n) end
+        if fs.isDir("/srunix/bin") then
+            for _, f in ipairs(fs.list("/srunix/bin")) do
+                local n = f:match("^(.+)%.lua$")
+                if n then add(n) end
+            end
+        end
+    else
+        local dirPart, namePart = token:match("^(.*[\\/])([^\\/]*)$")
+        if not dirPart then dirPart, namePart = "", token end
+        local base = (dirPart ~= "") and dirPart or Srunix.cwd
+        local lp = namePart:lower()
+        for _, n in ipairs(VFS.list(base)) do
+            if n:sub(1, #lp):lower() == lp then
+                local isDir = VFS.isDir(base .. "\\" .. n)
+                cands[#cands + 1] = dirPart .. n .. (isDir and "\\" or "")
+            end
+        end
+    end
+    table.sort(cands)
+    return tokStart, cands
+end
+
+local function commonPrefix(list)
+    local p = list[1]
+    for i = 2, #list do
+        while list[i]:sub(1, #p) ~= p do p = p:sub(1, -2) end
+    end
+    return p
+end
+
+-- Line editor. opts: mask = true (password), noHistory = true, complete = false
+local function sread(prompt, opts)
+    opts = opts or {}
+    local mask = opts.mask
+    local useHist = (not mask) and (not opts.noHistory)
+    local canComplete = useHist and opts.complete ~= false
+    local buf, pos = "", 0
+
     SB.pendingPrompt = prompt or ""
-    SB.pendingPromptColor = promptColor()
+    SB.pendingPromptColor = opts.promptColor or promptColor()
     SB.pendingInputColor = colors.white
     SB.pendingInput = ""
     SB.redraw()
-    pcall(term.setCursorBlink, true)
+
+    local function show()
+        local w, h = term.getSize()
+        local P = #SB.pendingPrompt
+        local avail = w - P - 1
+        if avail < 1 then avail = 1 end
+        local shown = mask and string.rep("*", #buf) or buf
+        local startIdx = math.max(1, pos - avail + 1)
+        SB.pendingInput = shown:sub(startIdx, startIdx + avail - 1)
+        drawPromptLine()
+        term.setCursorPos(P + (pos - startIdx + 1) + 1, h)
+        pcall(term.setCursorBlink, true)
+    end
+    show()
 
     local histIdx = #Srunix.history + 1
     local savedBuf = ""
     local shiftDown = false
+    local charSeen = false      -- true once the keyboard has produced a "char" event
+    local lastKeyCh, lastKeyAt = nil, 0
+
+    local function insert(str)
+        str = str:gsub("%c", "")
+        if str == "" then return end
+        buf = buf:sub(1, pos) .. str .. buf:sub(pos + 1)
+        pos = pos + #str
+        histIdx = #Srunix.history + 1
+        show()
+    end
+
+    local function finish()
+        if opts.echo ~= false then
+            SB.addLine((prompt or "") .. (mask and "" or buf), colors.white)
+        end
+        SB.pendingPrompt = ""
+        SB.pendingInput = ""
+        SB.pendingPromptColor = nil
+        SB.pendingInputColor = nil
+        pcall(term.setCursorBlink, false)
+        return buf
+    end
+
+    local function setBuf(text)
+        buf = text
+        pos = #buf
+        show()
+    end
 
     while true do
-        local event, p1 = os.pullEvent()
-        if event == "key" then
+        -- Raw events: Ctrl+T must not kill the system while someone is typing.
+        local event, p1 = os.pullEventRaw()
+        if event == "char" then
+            if not charSeen and lastKeyCh and os.clock() - lastKeyAt < 0.3 then
+                -- the key-fallback already inserted this character
+                if lastKeyCh ~= p1 then
+                    buf = buf:sub(1, pos - #lastKeyCh) .. buf:sub(pos + 1)
+                    pos = pos - #lastKeyCh
+                    insert(p1)
+                end
+            else
+                insert(p1)
+            end
+            charSeen = true
+            lastKeyCh = nil
+        elseif event == "key" then
             if p1 == keys.leftShift or p1 == keys.rightShift then
                 shiftDown = true
             elseif p1 == keys.enter or p1 == keys.numPadEnter then
-                SB.pendingPrompt = ""
-                SB.pendingInput = ""
-                SB.pendingPromptColor = nil
-                SB.pendingInputColor = nil
-                return buf
+                return finish()
             elseif p1 == keys.backspace then
-                if #buf > 0 then
-                    buf = buf:sub(1, -2)
-                    SB.pendingInput = buf
-                    drawPromptLine()
+                if pos > 0 then
+                    buf = buf:sub(1, pos - 1) .. buf:sub(pos + 1)
+                    pos = pos - 1
+                    show()
                 end
-            elseif p1 == keys.up then
+            elseif p1 == keys.delete then
+                if pos < #buf then
+                    buf = buf:sub(1, pos) .. buf:sub(pos + 2)
+                    show()
+                end
+            elseif p1 == keys.left then
+                if pos > 0 then pos = pos - 1 show() end
+            elseif p1 == keys.right then
+                if pos < #buf then pos = pos + 1 show() end
+            elseif p1 == keys.home then
+                pos = 0 show()
+            elseif p1 == keys["end"] then
+                pos = #buf show()
+            elseif p1 == keys.pageUp or p1 == keys.pageDown then
+                for _ = 1, 5 do SB.handleScroll(p1 == keys.pageUp and -1 or 1) end
+                show()
+            elseif p1 == keys.up and useHist then
                 if #Srunix.history > 0 then
                     if histIdx == #Srunix.history + 1 then
                         savedBuf = buf
                         histIdx = #Srunix.history
-                        buf = Srunix.history[histIdx] or ""
                     elseif histIdx > 1 then
                         histIdx = histIdx - 1
-                        buf = Srunix.history[histIdx] or ""
                     end
-                    SB.pendingInput = buf
-                    drawPromptLine()
+                    setBuf(Srunix.history[histIdx] or "")
                 end
-            elseif p1 == keys.down then
+            elseif p1 == keys.down and useHist then
                 if histIdx < #Srunix.history then
                     histIdx = histIdx + 1
-                    buf = Srunix.history[histIdx] or ""
+                    setBuf(Srunix.history[histIdx] or "")
                 elseif histIdx == #Srunix.history then
                     histIdx = histIdx + 1
-                    buf = savedBuf
+                    setBuf(savedBuf)
                 end
-                SB.pendingInput = buf
-                drawPromptLine()
-            else
+            elseif p1 == keys.tab and canComplete then
+                local head, tail = buf:sub(1, pos), buf:sub(pos + 1)
+                local ts, cands = completeToken(head)
+                if #cands >= 1 then
+                    local token = head:sub(ts)
+                    local rep = (#cands == 1) and cands[1] or commonPrefix(cands)
+                    if #cands == 1 and rep:sub(-1) ~= "\\" and not token:find("[\\/]") and ts == 1 then
+                        rep = rep .. " "
+                    end
+                    if #cands > 1 and #rep <= #token then
+                        SB.addLine(table.concat(cands, "  "), colors.lightGray)
+                    end
+                    head = head:sub(1, ts - 1) .. rep
+                    buf = head .. tail
+                    pos = #head
+                    show()
+                end
+            elseif not charSeen then
+                -- fallback for keyboards that only send key events
                 local ch = keyToChar(p1, shiftDown)
                 if ch then
-                    buf = buf .. ch
-                    SB.pendingInput = buf
-                    drawPromptLine()
-                    histIdx = #Srunix.history + 1
+                    insert(ch)
+                    lastKeyCh, lastKeyAt = ch, os.clock()
                 end
             end
         elseif event == "key_up" then
-            if p1 == keys.leftShift or p1 == keys.rightShift then
-                shiftDown = false
-            end
+            if p1 == keys.leftShift or p1 == keys.rightShift then shiftDown = false end
         elseif event == "paste" then
-            buf = buf .. p1
-            SB.pendingInput = buf
-            drawPromptLine()
-            histIdx = #Srunix.history + 1
+            insert(p1)
         elseif event == "mouse_scroll" then
             SB.handleScroll(p1)
-            drawPromptLine()
+            show()
+        elseif event == "term_resize" or event == "monitor_resize" then
+            SB.redraw()
+            show()
         end
     end
 end
+
+Srunix.sread = sread
 
 Srunix.env.sread = sread
 
@@ -358,10 +526,14 @@ local function tryExternal(cmd, args)
         f.close()
         local chunk, err = load(code, file, "t")
         if chunk then
+            local prevArgs = Srunix.args
             Srunix.args = args or {}
             local ok, runerr = pcall(function()
-                parallel.waitForAny(chunk)
+                parallel.waitForAny(function() chunk(table.unpack(Srunix.args)) end)
             end)
+            Srunix.args = prevArgs
+            pcall(term.setCursorBlink, false)
+            SB.flush()
             if not ok then sprErr(tostring(runerr)) end
             return true
         else
@@ -399,9 +571,14 @@ local function cmd_cd(args)
     local test
     if target:match("^%a:") then test = target
     else test = Srunix.cwd .. (Srunix.cwd:sub(-1) == "\\" and "" or "\\") .. target end
-    if VFS.isDir(test) then
-        Srunix.cwd = test
-        if Srunix.cwd:sub(-1) ~= "\\" then Srunix.cwd = Srunix.cwd .. "\\" end
+    local drive, parts = VFS.parse(test)
+    local canon = drive .. "\\" .. (#parts > 0 and (table.concat(parts, "\\") .. "\\") or "")
+    if VFS.isDir(canon) then
+        if not VFS.check(VFS.realpath(canon), "x") then
+            sprErr("Permission denied.")
+            return
+        end
+        Srunix.cwd = canon
     else sprErr("The system cannot find the path specified.") end
 end
 
@@ -431,6 +608,42 @@ else
 end
 spr("")
 
+-- The root account must not stay open: ask for a password on first boot.
+local function firstBoot()
+    local shadow = Users.loadShadow()
+    if shadow.root ~= nil and shadow.root ~= "" then return end
+    if fs.exists("/srunix/etc/rootpass.skip") then return end
+    SB.addLine("=== First boot: set a root password ===", col(colors.yellow))
+    spr("The root account has no password yet.")
+    while true do
+        local p1 = sread("New root password: ", {mask = true, promptColor = colors.yellow})
+        if p1 == "" then
+            sprWarn("Empty password: anyone with access to this computer becomes admin.")
+            local ans = sread("Type 'yes' to confirm: ", {noHistory = true, complete = false, promptColor = colors.red})
+            if ans:lower() == "yes" then
+                local f = fs.open("/srunix/etc/rootpass.skip", "w")
+                if f then f.write("root password intentionally left empty\n") f.close() end
+                sprWarn("Root left without a password.")
+                return
+            end
+        elseif #p1 < 4 then
+            sprErr("Password must be at least 4 characters")
+        else
+            local p2 = sread("Repeat: ", {mask = true, promptColor = colors.yellow})
+            if p1 == p2 then
+                Users.bootstrap = true
+                Users.setPassword("root", p1)
+                Users.bootstrap = false
+                srunixLog("SYS", "root password set (first boot)")
+                sprOk("Root password set.")
+                return
+            end
+            sprErr("Passwords do not match")
+        end
+    end
+end
+firstBoot()
+
 local __allowed_when_logged_out = {
     login = true,
     help = true,
@@ -440,16 +653,15 @@ local __allowed_when_logged_out = {
     cls = true,
 }
 
-while true do
-    local promptUser = (Srunix.uid == -1) and "login" or Srunix.user
-    local line = sread(promptUser .. "@srunix " .. Srunix.cwd .. ">")
-    SB.addLine(promptUser .. "@srunix " .. Srunix.cwd .. ">" .. (line or ""), col(promptColor()))
-
+local execute
+execute = function(line, nohist)
     if line and line ~= "" then
         srunixLog("CMD", line)
-        pushHistory(line)
+        if not nohist then pushHistory(line) end
         local args = split(line)
+        if #args == 0 then return end
         local cmd = args[1]:lower()
+        cmd = ALIASES[cmd] or cmd
 
         -- BLACKLIST
         if isBlacklisted(line, cmd) then
@@ -458,7 +670,7 @@ while true do
             sprErr(">>> " .. line)
             sleep(3)
             os.reboot()
-            return
+            return "exit"
         end
 
         -- LOGIN GATE
@@ -530,23 +742,17 @@ while true do
             else sprErr("File not found or permission denied") end
 
         elseif cmd == "copy" or cmd == "cp" then
-            if not args[2] or not args[3] then sprWarn("copy <source> <destination>")
+            if not args[2] or not args[3] then sprWarn("copy <source> <destination>  (files and folders)")
             else
-                local data = VFS.read(args[2])
-                if data then
-                    if VFS.write(args[3], data) then sprOk("Copied")
-                    else sprErr("Permission denied") end
-                else sprErr("Source not found or permission denied") end
+                local ok, err = VFS.copy(args[2], args[3])
+                if ok then sprOk("Copied") else sprErr("Copy failed: " .. tostring(err)) end
             end
 
         elseif cmd == "move" or cmd == "mv" then
             if not args[2] or not args[3] then sprWarn("move <source> <destination>")
             else
-                local data = VFS.read(args[2])
-                if data then
-                    if VFS.write(args[3], data) and VFS.delete(args[2]) then sprOk("Moved")
-                    else sprErr("Permission denied") end
-                else sprErr("Source not found or permission denied") end
+                local ok, err = VFS.move(args[2], args[3])
+                if ok then sprOk("Moved") else sprErr("Move failed: " .. tostring(err)) end
             end
 
         elseif cmd == "md" or cmd == "mkdir" then
@@ -614,7 +820,7 @@ while true do
 
         elseif cmd == "login" then
             local name = args[2]
-            if not name then name = sread("login: ") end
+            if not name then name = sread("login: ", {noHistory = true, complete = false}) end
             if not name or name == "" then name = "root" end
             local users = Users.loadUsers()
             local u = users[name]
@@ -624,7 +830,7 @@ while true do
                 local stored = shadow[name]
                 local pass = ""
                 if stored ~= nil and stored ~= "" then
-                    pass = sread("Password: ")
+                    pass = sread("Password: ", {mask = true})
                 end
                 local ok = false
                 if stored == nil or stored == "" then ok = true
@@ -639,7 +845,7 @@ while true do
                     Srunix.cwd = cwd
                     sprOk("Logged in as " .. u.name .. " (uid=" .. u.uid .. ")")
                     loadHistory()
-                else sprErr("Login incorrect") end
+                else sprErr("Login incorrect") sleep(1) end
             end
 
         elseif cmd == "logout" then
@@ -653,23 +859,21 @@ while true do
 
         elseif cmd == "sudo" then
             if Srunix.uid == -1 then sprErr("Login first.")
+            elseif not args[2] then sprWarn("Usage: sudo <command> [args]")
             else
-                local target = args[2]
-                if not target then sprWarn("Usage: sudo <command> [args]")
-                else
-                    local auth = dofile("/srunix/etc/auth.lua")
-                    if auth.askRootPass() then
-                        local old = {user = Srunix.user, uid = Srunix.uid,
-                                     gid = Srunix.gid, home = Srunix.home, cwd = Srunix.cwd}
-                        Srunix.user = "root" Srunix.uid = 0 Srunix.gid = 0
-                        Srunix.home = "/srunix/home/root"
-                        Srunix.cwd = "C:\\srunix\\home\\root\\"
-                        local ran = tryExternal(target:lower(), {table.unpack(args, 3)})
-                        if not ran then sprErr("sudo: no such command: " .. target) end
-                        Srunix.user = old.user Srunix.uid = old.uid
-                        Srunix.gid = old.gid Srunix.home = old.home
-                        Srunix.cwd = old.cwd
-                    end
+                local auth = dofile("/srunix/etc/auth.lua")
+                if Srunix.uid == 0 or auth.askRootPass() then
+                    local old = {user = Srunix.user, uid = Srunix.uid,
+                                 gid = Srunix.gid, home = Srunix.home}
+                    srunixLog("SUDO", line)
+                    Srunix.user = "root" Srunix.uid = 0 Srunix.gid = 0
+                    Srunix.home = "/srunix/home/root"
+                    local rest = line:match("^%s*%S+%s+(.*)$")
+                    local okRun, res = pcall(execute, rest, true)
+                    Srunix.user = old.user Srunix.uid = old.uid
+                    Srunix.gid = old.gid Srunix.home = old.home
+                    if not okRun then sprErr(tostring(res))
+                    elseif res == "exit" then return "exit" end
                 end
             end
 
@@ -717,15 +921,30 @@ while true do
 
         elseif cmd == "passwd" then
             local target = args[2] or Srunix.user
-            if target ~= Srunix.user and Srunix.uid ~= 0 then
+            if Srunix.uid == -1 then sprErr("Login first.")
+            elseif target ~= Srunix.user and Srunix.uid ~= 0 then
                 sprErr("Permission denied: only root can change others' passwords")
+            elseif not Users.loadUsers()[target] then
+                sprErr("No such user: " .. target)
             else
-                local p1 = sread("New password: ")
-                local p2 = sread("Repeat: ")
-                if p1 ~= p2 then sprErr("Passwords do not match")
-                else
-                    Users.setPassword(target, p1)
-                    sprOk("Password changed for " .. target)
+                local proceed = true
+                if Srunix.uid ~= 0 then
+                    local stored = Users.loadShadow()[target]
+                    if stored and stored ~= "" then
+                        local cur = sread("Current password: ", {mask = true})
+                        proceed = (Users.hashPass(cur) == stored)
+                        if not proceed then sprErr("Wrong password") sleep(1) end
+                    end
+                end
+                if proceed then
+                    local p1 = sread("New password: ", {mask = true})
+                    local p2 = sread("Repeat: ", {mask = true})
+                    if p1 ~= p2 then sprErr("Passwords do not match")
+                    else
+                        local ok, err = Users.setPassword(target, p1)
+                        if ok then sprOk("Password changed for " .. target)
+                        else sprErr("Failed: " .. tostring(err)) end
+                    end
                 end
             end
 
@@ -769,44 +988,6 @@ while true do
                 end
             end
 
-        elseif cmd == "log" then
-            local logDir = "/srunix/var/log"
-            local sub = args[2] or "tail"
-            if sub == "clear" then
-                local f = fs.open(logDir .. "/srunix.log", "w") if f then f.close() end
-                sprOk("Log cleared.")
-            elseif sub == "prev" then
-                local pp = logDir .. "/prev.log"
-                if not fs.exists(pp) then sprWarn("No prev log.")
-                else
-                    local f = fs.open(pp, "r")
-                    local data = f.readAll() f.close()
-                    spr(data)
-                end
-            elseif sub == "cat" then
-                local f = fs.open(logDir .. "/srunix.log", "r")
-                if not f then sprWarn("No log.") return end
-                local data = f.readAll() f.close()
-                spr(data)
-            elseif sub == "dir" or sub == "ls" then
-                if fs.exists(logDir) then
-                    for _, name in ipairs(fs.list(logDir)) do
-                        local sz = fs.getSize(logDir .. "/" .. name) or 0
-                        spr(string.format("  %-20s %6d bytes", name, sz))
-                    end
-                end
-            else
-                local f = fs.open(logDir .. "/srunix.log", "r")
-                if not f then sprWarn("No log.") return end
-                local lines = {}
-                for line in f.readLine do lines[#lines+1] = line end
-                f.close()
-                local start = math.max(1, #lines - 19)
-                for i = start, #lines do spr(lines[i]) end
-                spr("")
-                spr("Total: "..#lines.." lines.")
-            end
-
         elseif cmd == "blacklist" or cmd == "bl" then
             if #BLACKLIST == 0 then spr("Blacklist is empty.")
             else
@@ -817,6 +998,16 @@ while true do
             end
             spr("")
             spr("Edit: /srunix/etc/blacklist")
+
+        elseif cmd == "reboot" or cmd == "shutdown" then
+            if Srunix.uid ~= 0 then
+                sprErr("Permission denied (root only). Try: sudo " .. cmd)
+            else
+                sprWarn(cmd == "reboot" and "Rebooting..." or "Shutting down...")
+                srunixLog("SYS", cmd)
+                sleep(0.5)
+                if cmd == "reboot" then os.reboot() else os.shutdown() end
+            end
 
         elseif cmd == "ver" then
             sprHead("Srunix " .. (Srunix.version or "?"))
@@ -833,7 +1024,7 @@ while true do
             sprCmd("copy", "<src> <dst>", "copy")
             sprCmd("move", "<src> <dst>", "move / rename")
             sprCmd("mkdir", "<name>", "create folder")
-            sprCmd("tree", "[path]", "interactive file browser")
+            sprCmd("tree", "[path]", "folder tree")
             sprCmd("find", "<pattern>", "find files")
             sprCmd("grep", "<text> <file>", "search in file")
             sprCmd("df", "", "disk free")
@@ -843,11 +1034,11 @@ while true do
             sprCmd("srun", "[n]", "print SRUN")
             sprCmd("cube", "[size] [color] [mode]", "3D cube")
             sprCmd("textnum", "<word>", "letters to number")
-            sprCmd("print", "<msg> [color] [size]", "colored message")
             sprCmd("morse", "<text>", "Morse encode/decode")
             sprCmd("about", "", "system info")
             sprCmd("neofetch", "", "alias for about")
-            sprCmd("cc", "<program>", "run standard CC program")
+            sprCmd("clip", "[all|N]", "copy last output to clipboard")
+            sprCmd("cc", "<program>", "run standard CC program (root password)")
             
             -- НОВЫЕ ПРОГРАММЫ
             sprCmd("desktop", "", "Start GUI with mouse support")
@@ -857,7 +1048,7 @@ while true do
             sprCmd("fetch", "<url>", "Download web page text")
             sprCmd("play", "<url>", "Play DFPWM audio (CraftOS-PC)")
             sprCmd("magic", "<start> <target>", "Find math path between numbers")
-            sprCmd("google", "<query>", "Search the web")
+            sprCmd("monitor", "[on|off|scale]", "use an attached monitor")
 
             sprHead("Users:")
             sprCmd("login", "[user]", "log in")
@@ -868,7 +1059,10 @@ while true do
             sprCmd("useradd", "<name>", "create user (root)")
             sprCmd("passwd", "[user]", "change password")
             sprCmd("su", "[user]", "switch user")
-            sprCmd("sudo", "<cmd>", "run as root (asks password)")
+            sprCmd("sudo", "<cmd>", "run as root (asks root password)")
+            sprCmd("adduser", "", "user creation wizard (root)")
+            sprCmd("usermod", "...", "modify a user (root)")
+            sprCmd("make-root", "<user>", "give a user uid 0 (root)")
             sprHead("Permissions:")
             sprCmd("chmod", "<mode> <file>", "change mode")
             sprCmd("chown", "<user> <file>", "change owner (root)")
@@ -879,10 +1073,11 @@ while true do
             sprCmd("colors", "", "color palette")
             sprCmd("log", "[tail|cat|prev]", "view log")
             sprCmd("diag", "", "diagnostics")
-            sprCmd("update", "", "update all system files")
-            sprCmd("copy", "[all|N]", "copy last output")
+            sprCmd("update", "", "update system files (keeps users and settings)")
             sprCmd("clear", "", "clear screen")
-            sprCmd("exit", "", "shutdown")
+            sprCmd("reboot", "", "restart the computer (root)")
+            sprCmd("shutdown", "", "turn the computer off (root)")
+            sprCmd("exit", "", "leave Srunix (back to CraftOS)")
             spr("")
             sprWarn("Dangerous commands (need root password):")
             sprCmd("ap", "[file]", "apply patch")
@@ -892,8 +1087,8 @@ while true do
             spr("Up/Down - history")
 
         elseif cmd == "exit" or cmd == "quit" then
-            sprWarn("Shutting down Srunix...")
-            return
+            sprWarn("Leaving Srunix (back to CraftOS). Type 'reboot' to start again.")
+            return "exit"
 
         else
             if not tryExternal(cmd, {table.unpack(args, 2)}) then
@@ -903,4 +1098,17 @@ while true do
 
         end -- if not blocked
     end
+end
+
+-- other programs (desktop, scripts) can run any command line through this
+Srunix.exec = execute
+
+while true do
+    local promptUser = (Srunix.uid == -1) and "login" or Srunix.user
+    local prompt = promptUser .. "@srunix " .. Srunix.cwd .. ">"
+    local line = sread(prompt, {echo = false})
+    SB.addLine(prompt .. (line or ""), col(promptColor()))
+    local r = execute(line)
+    SB.flush()
+    if r == "exit" then return end
 end

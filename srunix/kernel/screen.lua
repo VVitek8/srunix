@@ -14,14 +14,6 @@ local SB = {
     },
 }
 
--- Log every line that appears on screen.
--- Only writes if global srunixLog exists (shell defines it).
-
-
-
-
-
-
 function SB.textWidth()
     local w = term.getSize()
     return w - 1
@@ -30,14 +22,6 @@ function SB.viewHeight()
     local _, h = term.getSize()
     return h - 1
 end
--- Live log: writes EVERY line immediately to log file.
-local function logToFile(text)
-    if not _G.srunixLog then return end
-    text = tostring(text or "")
-    if text == "" then return end
-    pcall(_G.srunixLog, "SCR", text)
-end
-
 function SB.init()
     SB.lines = {}
     SB.pendingInput = ""
@@ -192,9 +176,9 @@ local function wrapChars(flat, width)
         end
         table.insert(lines, current); current = {}; currentLen = 0
     end
-    for _, tok in ipairs(tokens) do
+    for ti, tok in ipairs(tokens) do
         if tok.kind == "space" then
-            if currentLen > 0 then
+            if currentLen > 0 or ti == 1 then
                 for _, c in ipairs(tok.chars) do
                     if currentLen >= width then flush() end
                     table.insert(current, c); currentLen = currentLen + 1
@@ -238,32 +222,71 @@ local function lineToSegments(line)
     return segs
 end
 
-function SB.addSegments(segments)
-    do
-        local __segAll = {}
-        for _, s in ipairs(segments or {}) do
-            __segAll[#__segAll+1] = tostring(s.text or "")
-        end
-        logToFile(table.concat(__segAll))
-    end
+SB.maxLines = 500      -- ring buffer size (old lines are dropped)
+SB.lastDraw = nil
+SB.dirty = false
+SB.burst = 0
 
-    if SB.colorOverride then
-        local newSegs = {}
-        for _, s in ipairs(segments) do
-            newSegs[#newSegs+1] = {text = s.text, color = SB.colorOverride}
+-- Redraw now, or defer if a burst of lines is arriving (SB.flush() draws it).
+function SB.requestRedraw(force)
+    local now = os.clock()
+    if force or not SB.lastDraw or now - SB.lastDraw >= 0.05 then
+        SB.burst = 0
+        SB.redraw()
+        return
+    end
+    SB.burst = SB.burst + 1
+    if SB.burst <= 3 then SB.redraw() else SB.dirty = true end
+end
+
+function SB.flush()
+    if SB.dirty then SB.redraw() end
+end
+
+local function trimBuffer()
+    local n = #SB.lines
+    if n > SB.maxLines then
+        local drop = n - SB.maxLines + 100
+        local kept = {}
+        for i = drop + 1, n do kept[#kept + 1] = SB.lines[i] end
+        SB.lines = kept
+    end
+end
+
+function SB.addSegments(segments)
+    -- split the input into logical lines on "\n" (also drops "\r", expands tabs)
+    local logical = {{}}
+    for _, seg in ipairs(segments or {}) do
+        local txt = tostring(seg.text or "")
+        txt = txt:gsub("\r", ""):gsub("\t", "    ")
+        local color = SB.colorOverride or seg.color or colors.white
+        local pos = 1
+        while true do
+            local nl = txt:find("\n", pos, true)
+            local piece = txt:sub(pos, (nl or (#txt + 1)) - 1)
+            if piece ~= "" then
+                table.insert(logical[#logical], {text = piece, color = color})
+            end
+            if not nl then break end
+            logical[#logical + 1] = {}
+            pos = nl + 1
         end
-        segments = newSegs
     end
+    -- text that ends with "\n" must not produce an extra empty line
+    if #logical > 1 and #logical[#logical] == 0 then table.remove(logical) end
+
     local width = SB.textWidth()
-    local flat = flatten(segments)
-    local lines = wrapChars(flat, width)
-    for _, line in ipairs(lines) do
-        table.insert(SB.lines, {segments = lineToSegments(line)})
+    for _, segs in ipairs(logical) do
+        local lines = wrapChars(flatten(segs), width)
+        for _, line in ipairs(lines) do
+            table.insert(SB.lines, {segments = lineToSegments(line)})
+        end
     end
+    trimBuffer()
     local vh = SB.viewHeight()
-    if #SB.lines > vh then SB.scrollOffset = #SB.lines - vh end
+    if #SB.lines > vh then SB.scrollOffset = #SB.lines - vh else SB.scrollOffset = 0 end
     SB.selectionClear()
-    SB.redraw()
+    SB.requestRedraw()
 end
 
 function SB.addLine(text, color)
@@ -286,50 +309,7 @@ function SB.drawPrompt()
     term.setTextColor(colors.white)
 end
 
--- Draw one line, with optional selection highlight
-local function drawLine(line, screenRow)
-    local sel = SB.selection.active
-    if not sel then
-        -- fast path: no selection
-        term.setBackgroundColor(colors.black)
-        if line.segments then
-            for _, seg in ipairs(line.segments) do
-                term.setTextColor(seg.color or colors.white)
-                term.write(seg.text)
-            end
-        else
-            term.setTextColor(line.color or colors.white)
-            term.write(line.text or "")
-        end
-        return
-    end
-
-    -- slow path: char-by-char, apply background per char
-    local offset = 0
-    local function putChar(c, color)
-        offset = offset + 1
-        local bg = colors.black
-        if SB.isSelected(line, offset) then bg = colors.blue end
-        term.setBackgroundColor(bg)
-        term.setTextColor(color)
-        term.write(c)
-    end
-
-    if line.segments then
-        for _, seg in ipairs(line.segments) do
-            for i = 1, #seg.text do
-                putChar(seg.text:sub(i, i), seg.color or colors.white)
-            end
-        end
-    else
-        local t = line.text or ""
-        for i = 1, #t do
-            putChar(t:sub(i, i), line.color or colors.white)
-        end
-    end
-end
-
--- Здесь lineIdx нужен в drawLine, поэтому переделываем
+-- Draw one buffer line (with optional selection highlight)
 local realDrawLine = function(line, lineIdx, screenRow)
     term.setCursorPos(1, screenRow)
     local sel = SB.selection.active
@@ -375,6 +355,8 @@ local realDrawLine = function(line, lineIdx, screenRow)
 end
 
 function SB.redraw()
+    SB.lastDraw = os.clock()
+    SB.dirty = false
     local w, h = term.getSize()
     local visibleRows = h - 1
     local total = #SB.lines

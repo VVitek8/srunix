@@ -15,7 +15,7 @@ Written in pure Lua, no external dependencies.
 
 Srunix is a hobby OS that tries to bring a Linux/Windows hybrid feel
 to CC:Tweaked computers. It provides a full shell with users, groups,
-file permissions, a virtual file system, a package manager stub, and
+file permissions, a virtual file system, an update command that keeps your users and settings, and
 its own PNG/BMP image decoder — all running on pure Lua inside the game.
 
 The project is designed to be modular: the kernel, shell, and every
@@ -40,14 +40,10 @@ wget run https://raw.githubusercontent.com/VVitek8/srunix/main/install.lua
 ```
 
 3. Wait for the installer to download all system files.
-4. Reboot:
-
-```
-reboot
-```
+4. The installer downloads everything first (nothing is written if a download fails) and reboots by itself.
 
 You should see the Srunix boot loader, then the login prompt.
-Default user is `root` (no password).
+On the first boot Srunix asks you to set a **root password**. A second account, `guest` (no password), can only run a small set of harmless programs.
 
 ### Manual installation
 
@@ -197,3 +193,26 @@ MIT — see `LICENSE`.
 - **CC:Graphics** — 256-color support
 - **Tom's Peripherals** — GPU + keyboard
 - **Basalt2** — inspiration for future GUI work
+
+## Security notes
+
+- Passwords are hashed with a simple 32-bit hash (kept for compatibility). It stops casual access, it is **not** strong cryptography. A salted hash comes in v0.6.
+- Programs in `/srunix/bin` are *not* sandboxed yet: they run with the computer's full `fs` API. That is why `cc`, `lua`, `x`, `ap` and `update` ask for the root password, and why you should not drop untrusted scripts into `/srunix/bin`. A real sandbox is planned.
+- `update` never overwrites `etc/passwd`, `shadow`, `group`, `perms` or `motd` (see `keep` in `manifest.lua`).
+
+## Changelog
+
+### 0.5.0
+- **Security:** `adduser` is root-only; `cc` needs the root password; first boot forces a root password; passwords are masked in `login`/`passwd`; `passwd` asks for the current password; `update`/`install` no longer wipe users and passwords; real accounts/hashes/logs removed from the repository.
+- **Crashes:** `log` no longer ends the shell; `boot.lua` checks `startup.lua` before the kernel starts and has a timeout.
+- **Shell:** new line editor (cursor keys, Home/End/Delete, Tab completion, quotes in arguments, `char` events with a key-only fallback); `execute()` API (`Srunix.exec`) so programs can run commands; `sudo` works for non-root users who know the root password and can run builtins; `reboot`, `shutdown`; aliases `neofetch`, `randomimg`.
+- **Files:** multi-line text displays correctly; binary-safe copy/move; copy/move work on folders; files get the creator as owner; `cd` checks permissions; `tree`, `find`, `grep`, `df` respect the VFS and permissions.
+- **Stability:** screen scrollback is capped (500 lines), redraws are throttled, the log no longer records every screen line and rotates at 64 KB.
+- **Network:** new `Srunix.Net` (timeouts, readable errors, URL encoding, JSON); `weather`, `yt`, `fetch`, `browser`, `play` rewritten on top of it; `fetch <url> <file>` saves a file.
+- **Install/update:** `manifest.lua` is the single list of files.
+- **Desktop:** runs real Srunix commands, keyboard shortcuts.
+- Removed: old monolithic `srunix.lua`, `patch.lua`, duplicate `randomimg.lua`, `neofetch.lua`, backups.
+
+## Roadmap
+
+0.6 kernel (command registry, event bus and services, config, salted hashes) -> 0.7 hardware layer + Create integration -> 0.8 networking (async http, websockets, rednet gateway, browser with links) -> 0.9 UI toolkit, desktop, kiosk mode.

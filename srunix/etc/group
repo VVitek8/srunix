@@ -1,3 +1,2 @@
-root:0:root,SRPD
-users:1000:guest,SRPD
-root:0:root,srunproduction,SRPD
+root:0:root
+users:1000:guest

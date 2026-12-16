@@ -13,6 +13,7 @@ local LOG = "/srunix/var/log/srunix.log"
 local PREV = "/srunix/var/log/prev.log"
 local sub = args[1] or "tail"
 if sub == "clear" then
+    if Srunix.uid ~= 0 then sprc(colors.red, "Permission denied (root only).") return end
     local f = fs.open(LOG, "w") if f then f.close() end
     sprc(colors.lime, "Log cleared.")
 elseif sub == "prev" then

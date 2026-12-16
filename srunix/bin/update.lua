@@ -1,67 +1,78 @@
+-- update: download the newest Srunix files from GitHub.
+-- Users, passwords, permissions and the motd are never overwritten.
 local Srunix = _G.Srunix
-local SB = Srunix.SB
+local SB, Net = Srunix.SB, Srunix.Net
+local auth = dofile("/srunix/etc/auth.lua")
 
 local BASE = "https://raw.githubusercontent.com/VVitek8/srunix/main/"
-local FILES = {
-    {"startup.lua", "/startup.lua"},
-    {"boot/boot.lua", "/boot/boot.lua"},
-    {"srunix/kernel/init.lua", "/srunix/kernel/init.lua"},
-    {"srunix/kernel/vfs.lua", "/srunix/kernel/vfs.lua"},
-    {"srunix/kernel/screen.lua","/srunix/kernel/screen.lua"},
-    {"srunix/kernel/shell.lua", "/srunix/kernel/shell.lua"},
-    {"srunix/kernel/users.lua", "/srunix/kernel/users.lua"},
-    {"srunix/kernel/utils.lua", "/srunix/kernel/utils.lua"},
-    {"srunix/etc/auth.lua", "/srunix/etc/auth.lua"},
-    {"srunix/etc/passwd", "/srunix/etc/passwd"},
-    {"srunix/etc/shadow", "/srunix/etc/shadow"},
-    {"srunix/etc/group", "/srunix/etc/group"},
-    {"srunix/etc/perms", "/srunix/etc/perms"},
-    {"srunix/etc/motd", "/srunix/etc/motd"},
-    {"srunix/bin/magic.lua", "/srunix/bin/magic.lua"},
-    {"srunix/bin/weather.lua", "/srunix/bin/weather.lua"},
-    {"srunix/bin/yt.lua", "/srunix/bin/yt.lua"},
-    {"srunix/bin/fetch.lua", "/srunix/bin/fetch.lua"},
-    {"srunix/bin/update.lua", "/srunix/bin/update.lua"},
-    {"srunix/bin/desktop.lua", "/srunix/bin/desktop.lua"},
-    {"srunix/bin/browser.lua", "/srunix/bin/browser.lua"},
-    {"srunix/bin/play.lua", "/srunix/bin/play.lua"}
-    -- Добавь сюда остальные твои старые файлы (about.lua, cube.lua и т.д.)
-}
 
-local function fetch(url)
-    if not http then return nil end
-    local ok, res = pcall(http.get, url)
-    if not ok or not res then return nil end
-    local data = res.readAll()
-    res.close()
-    return data
+if not auth.askRootPass() then return end
+
+local function say(text, color) SB.addLine(text, color or colors.white) end
+
+local function download(path)
+    local body, status, err = Net.get(BASE .. path, {binary = true, timeout = 30})
+    if not body then return nil, tostring(err) .. (status and (" (HTTP " .. status .. ")") or "") end
+    return body
 end
 
-SB.addLine("Checking for updates...", colors.cyan)
-local updated, failed = 0, 0
+say("Checking for updates...", colors.cyan)
+local mtext, merr = download("manifest.lua")
+if not mtext then say("Cannot download manifest: " .. tostring(merr), colors.red) return end
+local mfn, perr = load(mtext, "manifest", "t", {})
+local manifest = mfn and mfn()
+if type(manifest) ~= "table" or type(manifest.files) ~= "table" then
+    say("Bad manifest: " .. tostring(perr), colors.red)
+    return
+end
+say("Installed: " .. tostring(Srunix.version) .. "   Available: " .. tostring(manifest.version), colors.cyan)
 
-for _, pair in ipairs(FILES) do
-    local remote, localPath = pair[1], pair[2]
-    SB.addLine("Updating " .. remote .. "...", colors.yellow)
-    
-    local data = fetch(BASE .. remote)
-    if data then
-        local parent = localPath:match("^(.*)/[^/]+$")
-        if parent and not fs.exists(parent) then fs.makeDir(parent) end
-        local f = fs.open(localPath, "w")
-        if f then
-            f.write(data)
-            f.close()
-            updated = updated + 1
-        else
-            SB.addLine("  Write error!", colors.red)
-            failed = failed + 1
-        end
-    else
-        SB.addLine("  Download failed!", colors.red)
-        failed = failed + 1
+local keepSet = {}
+for _, p in ipairs(manifest.keep or {}) do keepSet[p] = true end
+
+local blobs, failed, total = {}, {}, 0
+for i, rel in ipairs(manifest.files) do
+    if not (keepSet[rel] and fs.exists("/" .. rel)) then
+        say(string.format("[%d/%d] %s", i, #manifest.files, rel), colors.yellow)
+        local data, err = download(rel)
+        if data then blobs[rel] = data total = total + #data
+        else failed[#failed + 1] = rel .. ": " .. tostring(err) end
     end
 end
+if #failed > 0 then
+    say("Download failed; nothing was changed:", colors.red)
+    for _, f in ipairs(failed) do say("  " .. f, colors.red) end
+    return
+end
 
-SB.addLine("")
-SB.addLine("Update complete! " .. updated .. " updated, " .. failed .. " failed.", colors.lime)
+local existing = 0
+for rel in pairs(blobs) do
+    if fs.exists("/" .. rel) and not fs.isDir("/" .. rel) then existing = existing + fs.getSize("/" .. rel) end
+end
+if total > (fs.getFreeSpace("/") or 0) + existing then
+    say("Not enough disk space (need " .. total .. " bytes).", colors.red)
+    return
+end
+
+for _, d in ipairs(manifest.dirs or {}) do
+    if not fs.exists("/" .. d) then fs.makeDir("/" .. d) end
+end
+local written = 0
+for rel, data in pairs(blobs) do
+    local target = "/" .. rel
+    local parent = target:match("^(.*)/[^/]+$")
+    if parent and parent ~= "" and not fs.exists(parent) then fs.makeDir(parent) end
+    local f = fs.open(target, "wb")
+    if not f then say("Cannot write " .. target, colors.red) return end
+    f.write(data)
+    f.close()
+    written = written + 1
+end
+for _, rel in ipairs(manifest.remove or {}) do
+    if fs.exists("/" .. rel) then fs.delete("/" .. rel) end
+end
+
+srunixLog("UPDATE", "updated " .. written .. " files to " .. tostring(manifest.version))
+say("Updated " .. written .. " files. Rebooting...", colors.lime)
+sleep(2)
+os.reboot()

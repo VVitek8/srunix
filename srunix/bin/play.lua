@@ -1,6 +1,6 @@
--- /srunix/bin/play.lua
+-- play <url>   download a DFPWM file and play it on an attached speaker
 local Srunix = _G.Srunix
-local SB = Srunix.SB
+local SB, Net = Srunix.SB, Srunix.Net
 local args = Srunix.args or {}
 
 local url = args[1]
@@ -9,28 +9,24 @@ if not url then
     return
 end
 
-SB.addLine("Downloading audio...", colors.cyan)
-local response = http.get(url)
-if not response then
-    SB.addLine("Download failed.", colors.red)
+local speaker = peripheral.find("speaker")
+if not speaker then
+    SB.addLine("No speaker found. Place a speaker next to the computer.", colors.yellow)
     return
 end
-local fileData = response.readAll()
-response.close()
+
+SB.addLine("Downloading audio...", colors.cyan)
+local data, status, err = Net.get(url, {binary = true, timeout = 60})
+if not data then
+    SB.addLine("Download failed: " .. tostring(err) .. (status and (" (HTTP " .. status .. ")") or ""), colors.red)
+    return
+end
 
 if not fs.exists("/srunix/tmp") then fs.makeDir("/srunix/tmp") end
 local tempFile = "/srunix/tmp/music.dfpwm"
 local f = fs.open(tempFile, "wb")
-f.write(fileData)
+f.write(data)
 f.close()
 
-SB.addLine("Playing audio...", colors.lime)
-
--- В CraftOS-PC для звука нужен динамик
-local hasSpeaker = peripheral.isPresent("left") or peripheral.isPresent("right")
-if hasSpeaker then
-    shell.run("speaker play " .. tempFile)
-else
-    SB.addLine("Speaker not found. Attach one first:", colors.yellow)
-    SB.addLine("Type in base shell: attach left speaker", colors.yellow)
-end
+SB.addLine("Playing audio... (hold Ctrl+T to stop)", colors.lime)
+shell.run("speaker play " .. tempFile)

@@ -1,30 +1,20 @@
 local Srunix = _G.Srunix
-local SB = Srunix.SB
+local SB, VFS = Srunix.SB, Srunix.VFS
 local args = Srunix.args or {}
-local function spr(...)
-    local t={} for i=1,select("#",...) do t[i]=tostring(select(i,...)) end
-    SB.addLine(table.concat(t,"\t"), colors.white)
-end
-local function sprc(c, ...)
-    local t={} for i=1,select("#",...) do t[i]=tostring(select(i,...)) end
-    SB.addLine(table.concat(t,"\t"), c)
-end
-if #args < 2 then spr("Usage: grep <text> <file>") return end
+if #args < 2 then SB.addLine("Usage: grep <text> <file>", colors.white) return end
 local needle = args[1]:lower()
-local path = args[2]
-if not fs.exists(path) then spr("Not found: "..path) return end
-local f = fs.open(path, "r")
-if not f then spr("Cannot open") return end
-local line, hits = 1, 0
-while true do
-    local l = f.readLine()
-    if not l then break end
+local data = VFS.read(args[2])
+if not data then SB.addLine("Not found or permission denied: " .. args[2], colors.red) return end
+local n, hits = 0, 0
+for raw in (data .. "\n"):gmatch("([^\n]*)\n") do
+    n = n + 1
+    local l = raw:gsub("\r$", "")
     if l:lower():find(needle, 1, true) then
-        sprc(colors.yellow, string.format("%4d:", line))
-        spr(l)
+        SB.addSegments({
+            {text = string.format("%4d: ", n), color = colors.yellow},
+            {text = l, color = colors.white},
+        })
         hits = hits + 1
     end
-    line = line + 1
 end
-f.close()
-sprc(colors.gray, "Matches: "..hits.." / "..(line-1))
+SB.addLine("Matches: " .. hits .. " / " .. n, colors.gray)

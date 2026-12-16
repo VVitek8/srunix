@@ -1,6 +1,6 @@
 _G.originalTerm = term
 _G.Srunix = {
-    version = "0.4.0",
+    version = "0.5.0",
     hostname = "srunix",
     user = "login",
     uid = -1,
@@ -14,6 +14,7 @@ Srunix.Users = dofile("/srunix/kernel/users.lua")
 Srunix.VFS = dofile("/srunix/kernel/vfs.lua")
 Srunix.SB = dofile("/srunix/kernel/screen.lua")
 Srunix.Utils = dofile("/srunix/kernel/utils.lua")
+Srunix.Net = dofile("/srunix/kernel/net.lua")
 
 Srunix.env = {
     Srunix = Srunix,
@@ -21,6 +22,7 @@ Srunix.env = {
     SB = Srunix.SB,
     Utils = Srunix.Utils,
     Users = Srunix.Users,
+    Net = Srunix.Net,
     print = function(...)
         Srunix.SB.addLine(table.concat({...}, "\t"))
     end,
@@ -31,5 +33,3 @@ Srunix.env = {
 }
 
 dofile("/srunix/kernel/shell.lua")
-
--- LOGIN-STATE: start as not-logged-in

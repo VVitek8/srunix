@@ -28,6 +28,9 @@ if not args[1] then
     return
 end
 
+local auth = dofile("/srunix/etc/auth.lua")
+if not auth.askRootPass() then return end
+
 local prog = args[1]
 local progArgs = {}
 for i = 2, #args do progArgs[#progArgs + 1] = args[i] end

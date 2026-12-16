@@ -3,45 +3,24 @@ local SB = Srunix.SB
 local Users = Srunix.Users
 
 local function spr(...)
-    local n = select("#", ...)
-    local parts = {}
-    for i = 1, n do parts[i] = tostring(select(i, ...)) end
-    SB.addLine(table.concat(parts, "\t"))
+    local t = {}
+    for i = 1, select("#", ...) do t[i] = tostring(select(i, ...)) end
+    SB.addLine(table.concat(t, "\t"))
 end
 
-local function readLine(prompt, isPass)
-    local buf = ""
-    SB.pendingInput = prompt
-    SB.redraw()
-    pcall(term.setCursorBlink, true)
-    while true do
-        local ev, p1 = os.pullEvent()
-        if ev == "key" then
-            if p1 == keys.enter then
-                SB.pendingInput = ""
-                return buf
-            elseif p1 == keys.backspace then
-                if #buf > 0 then buf = buf:sub(1, -2) end
-            end
-        elseif ev == "char" then
-            buf = buf .. p1
-        elseif ev == "paste" then
-            buf = buf .. p1
-        elseif ev == "mouse_scroll" then
-            SB.handleScroll(p1)
-        end
-        local shown = isPass and string.rep("*", #buf) or buf
-        SB.pendingInput = prompt .. shown
-        term.setCursorPos(1, select(2, term.getSize()))
-        term.clearLine()
-        term.write(SB.pendingInput)
-    end
+if Srunix.uid ~= 0 then
+    SB.addLine("adduser: permission denied (root only). Try: sudo adduser", colors.red)
+    return
+end
+
+local function ask(prompt, mask)
+    return Srunix.sread(prompt, {mask = mask, noHistory = true, complete = false})
 end
 
 spr("=== Add user wizard ===")
 spr("")
 
-local name = readLine("Username: ")
+local name = ask("Username: ")
 if not name or name == "" then spr("Cancelled.") return end
 if not name:match("^[%w_%-]+$") then
     spr("Invalid name (use letters, digits, _ or -)")
@@ -54,43 +33,33 @@ if info[name] then
     return
 end
 
-local ans = readLine("Make root (uid 0)? [y/N]: "):lower()
-local uid
-local gid
+local ans = ask("Make root (uid 0)? [y/N]: "):lower()
+local uid, gid
 if ans == "y" or ans == "yes" then
-    uid = 0
-    gid = 0
+    uid, gid = 0, 0
 else
     local maxuid = 999
     for _, u in pairs(info) do
         if u.uid > maxuid then maxuid = u.uid end
     end
-    uid = maxuid + 1
-    gid = 1000
+    uid, gid = maxuid + 1, 1000
 end
 
-local p1 = readLine("Password (empty = none): ", true)
-local p2 = readLine("Repeat: ", true)
+local p1 = ask("Password (empty = none): ", true)
+local p2 = ask("Repeat: ", true)
 if p1 ~= p2 then
     spr("Passwords do not match.")
     return
 end
 
 local home = "/srunix/home/" .. name
-
 local ok, err = Users.addUser(name, uid, gid, home)
 if not ok then
     spr("Error: " .. tostring(err))
     return
 end
-
-if p1 ~= "" then
-    Users.setPassword(name, p1)
-end
-
-if not fs.exists(home) then
-    fs.makeDir(home)
-end
+if p1 ~= "" then Users.setPassword(name, p1) end
+if not fs.exists(home) then fs.makeDir(home) end
 Users.setPerms(home, name, uid == 0 and "root" or "users", tonumber("700", 8))
 
 spr("")
@@ -99,8 +68,6 @@ spr("  name:  " .. name)
 spr("  uid:   " .. uid)
 spr("  gid:   " .. gid)
 spr("  home:  " .. home)
-if uid == 0 then
-    spr("  *** ROOT PRIVILEGES ***")
-end
+if uid == 0 then spr("  *** ROOT PRIVILEGES ***") end
 spr("")
 spr("Use 'login " .. name .. "' to switch.")

@@ -1,26 +1,20 @@
--- /srunix/bin/weather.lua
+-- weather [city]   (data from wttr.in)
 local Srunix = _G.Srunix
-local SB = Srunix.SB
+local SB, Net = Srunix.SB, Srunix.Net
 local args = Srunix.args or {}
 
-local city = args[1] or "London"
-local url = "http://wttr.in/" .. city .. "?format=3"
-
+local city = (#args > 0) and table.concat(args, " ") or "London"
 SB.addLine("Fetching weather for " .. city .. "...", colors.cyan)
 
-local response = http.get(url)
-if not response then
-    SB.addLine("Error: Could not connect to weather service.", colors.red)
+local body, status, err = Net.get("https://wttr.in/" .. Net.urlEncode(city) .. "?format=3")
+if not body then
+    SB.addLine("Error: " .. tostring(err), colors.red)
     return
 end
-
-local weatherText = response.readAll()
-response.close()
-
-if weatherText and weatherText ~= "" then
-    SB.addLine("")
-    SB.addLine(weatherText, colors.cyan)
-    SB.addLine("")
-else
-    SB.addLine("Error: Empty response.", colors.red)
+if status and status >= 400 or body == "" then
+    SB.addLine("Weather service answered with status " .. tostring(status), colors.red)
+    return
 end
+SB.addLine("")
+SB.addLine((body:gsub("[\128-\255]+", "?")), colors.cyan)
+SB.addLine("")

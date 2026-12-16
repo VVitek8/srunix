@@ -7,12 +7,17 @@ while true do
     local line = auth.readLine("lua> ")
     if not line or line == "exit" or line == "quit" then break end
     if line ~= "" then
-        local chunk, err = load(line, "=repl", "t", _G)
+        local chunk, err = load("return " .. line, "=repl", "t", _G)
+        if not chunk then chunk, err = load(line, "=repl", "t", _G) end
         if not chunk then SB.addLine("Error: "..tostring(err), colors.red)
         else
-            local ok, res = pcall(chunk)
-            if not ok then SB.addLine("Runtime: "..tostring(res), colors.red)
-            elseif res ~= nil then SB.addLine("=> "..tostring(res), colors.lime) end
+            local r = table.pack(pcall(chunk))
+            if not r[1] then SB.addLine("Runtime: "..tostring(r[2]), colors.red)
+            elseif r.n > 1 then
+                local out = {}
+                for i = 2, r.n do out[#out + 1] = tostring(r[i]) end
+                SB.addLine("=> " .. table.concat(out, ", "), colors.lime)
+            end
         end
     end
 end
